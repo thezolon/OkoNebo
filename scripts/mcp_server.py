@@ -39,7 +39,7 @@ AGENT_TOKEN = os.getenv("OKONEBO_AGENT_TOKEN", "").strip()
 mcp = MCPServer(
     "okonebo-weather",
     title="OkoNebo Weather",
-    version=os.getenv("OKONEBO_VERSION", "1.6.0"),
+    version=os.getenv("OKONEBO_VERSION", "1.7.0"),
     website_url="https://github.com/thezolon/OkoNebo",
     instructions=(
         "Read-only access to an OkoNebo weather station. Tools proxy the "
