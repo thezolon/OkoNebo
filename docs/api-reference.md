@@ -36,7 +36,9 @@ Current surface observations from the nearest NWS automated station, with provid
 | `visibility_miles` | number | Visibility miles |
 | `description` | string | Short text description |
 | `source` | string | Provider used |
-| `station` | string | Observation station identifier |
+| `station` | string | Observation station identifier (the station actually used) |
+| `station_fallback` | boolean | Only present (`true`) when the nearest NWS station's observation was stale (older than 45 minutes, no timestamp, or no temperature) and a neighbouring station was used instead |
+| `nearest_station_id` | string | Only present with `station_fallback`: the nearest station that was skipped |
 
 Returns `502` with `attempted`/`errors` detail if all providers fail.
 
