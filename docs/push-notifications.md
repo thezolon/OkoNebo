@@ -102,6 +102,8 @@ The message also carries a `data` object, which is the same JSON a webhook recei
 }
 ```
 
+The `data` object includes the same `content_safety` field as webhooks. Invisible Unicode characters are removed from the title and body; visible text is never altered.
+
 The browser's service worker is responsible for rendering the notification.
 
 ---

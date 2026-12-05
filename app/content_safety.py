@@ -167,6 +167,11 @@ def sanitize_text(value: str) -> tuple[str, list[str]]:
     return cleaned, flags
 
 
+def strip_invisible(value: str) -> str:
+    """Remove only the invisible smuggling characters, leaving visible text untouched."""
+    return _INVISIBLE_CHARS.sub("", value)
+
+
 def scan_payload(payload: Any, source: str) -> tuple[Any, dict[str, Any]]:
     """Recursively sanitise every string in *payload* and report on it.
 
