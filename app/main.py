@@ -632,9 +632,6 @@ async def _run_cache_warm_cycle() -> None:
         if meteomatics_key and ":" in meteomatics_key:
             await _warm("meteomatics-current", lambda: wc.get_meteomatics_current(LAT, LON, meteomatics_key))
 
-    if PROVIDERS.get("aviationweather", {}).get("enabled"):
-        await _warm("aviationweather-metar", lambda: wc.get_aviationweather_metar(LAT, LON, USER_AGENT))
-
     if PROVIDERS.get("noaa_tides", {}).get("enabled"):
         await _warm("noaa-tides", lambda: wc.get_noaa_tides(LAT, LON, days=2))
 
@@ -1434,7 +1431,9 @@ def _sanitize_push_subscription(payload: dict[str, Any]) -> dict[str, Any]:
 async def _send_push_notification(subscription: dict[str, Any], payload: dict[str, Any]) -> bool:
     _, private_key = _get_or_create_push_vapid_keys()
     try:
-        webpush(
+        # webpush() is a blocking HTTP call; keep it off the event loop.
+        await asyncio.to_thread(
+            webpush,
             subscription_info=subscription,
             data=json.dumps(payload, separators=(",", ":")),
             vapid_private_key=private_key,
@@ -1450,20 +1449,26 @@ async def _send_push_notification(subscription: dict[str, Any], payload: dict[st
         raise
 
 
+_PUSH_SEND_CONCURRENCY = 8
+
+
 async def _send_push_notifications(payload: dict[str, Any]) -> None:
     subscriptions = _load_push_subscriptions()
     if not subscriptions:
         return
 
-    active: list[dict[str, Any]] = []
-    for subscription in subscriptions:
-        try:
-            keep = await _send_push_notification(subscription, payload)
-            if keep:
-                active.append(subscription)
-        except Exception as exc:
-            LOGGER.warning(f"Push delivery error for {subscription.get('endpoint', '')}: {redact_text(str(exc))}")
-            active.append(subscription)
+    semaphore = asyncio.Semaphore(_PUSH_SEND_CONCURRENCY)
+
+    async def _deliver(subscription: dict[str, Any]) -> bool:
+        async with semaphore:
+            try:
+                return await _send_push_notification(subscription, payload)
+            except Exception as exc:
+                LOGGER.warning(f"Push delivery error for {subscription.get('endpoint', '')}: {redact_text(str(exc))}")
+                return True
+
+    results = await asyncio.gather(*(_deliver(sub) for sub in subscriptions))
+    active = [sub for sub, keep in zip(subscriptions, results) if keep]
 
     if len(active) != len(subscriptions):
         _save_push_subscriptions(active)
@@ -2468,7 +2473,9 @@ async def api_metar():
         result["source"] = "aviationweather"
         return result
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=redact_text(str(exc))) from exc
+        # The upstream error text embeds the request URL (with coordinates); keep it out of the response.
+        _log_event("metar.failed", None, level="warning", error=redact_text(str(exc)))
+        raise HTTPException(status_code=502, detail="METAR source unavailable") from exc
 
 
 @app.get(
