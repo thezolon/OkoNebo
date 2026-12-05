@@ -80,6 +80,14 @@
         return locations.some((name) => !String(name).toLowerCase().startsWith('viewport'));
     }
 
+    // The monitored locations an alert is tied to, without the "Viewport ..."
+    // pseudo-locations. This is the only list that may be shown to a viewer:
+    // "Monitoring: Viewport Area" told people a map-view alert was on their home.
+    function monitoredLocationNames(alert) {
+        const locations = Array.isArray(alert?.monitored_locations) ? alert.monitored_locations : [];
+        return locations.filter((name) => !String(name).toLowerCase().startsWith('viewport'));
+    }
+
     // Strict user layer toggles (what the map polygons obey). `layers` maps
     // 'tornado' | 'flood' | 'thunderstorm' to a boolean; other subtypes always pass.
     function passesLayerFilters(alert, layers) {
@@ -366,6 +374,7 @@
         severityRank,
         displaySubtype,
         affectsMonitoredLocation,
+        monitoredLocationNames,
         passesLayerFilters,
         selectAlerts,
         TIERS,
