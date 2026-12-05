@@ -2586,7 +2586,7 @@ function refreshAlertStatus(selection) {
     const title = OkoAlerts.titleFor({
         banner,
         tier: takeover ? takeover.tier : (banner ? OkoAlerts.tierOf(banner) : 'none'),
-        count: sel.count,
+        count: sel.monitored.filter((a) => !a.synthetic).length, // alerts for watched places only; in-view alerts are not yours
         stale: fresh.state === 'stale',
         baseTitle: BASE_DOCUMENT_TITLE,
     });

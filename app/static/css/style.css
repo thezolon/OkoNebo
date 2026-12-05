@@ -1814,7 +1814,7 @@ html.admin-page body.admin-page {
    worse than the motion it removes. Stop the marquee and show the text statically;
    keep the short colour transitions, which carry state rather than decoration. */
 @media (prefers-reduced-motion: reduce) {
-    .ticker-text {
+    .ticker-track span {
         animation: none;
         transform: none;
         white-space: normal;
