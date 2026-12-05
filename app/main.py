@@ -2958,7 +2958,7 @@ async def api_alerts(
             )
 
             merged: dict[str, dict[str, Any]] = {}
-            if isinstance(area_alerts, Exception):
+            if isinstance(area_alerts, BaseException):
                 LOGGER.warning(f"In-view polygon alerts unavailable: {redact_text(str(area_alerts))}")
             else:
                 for alert in cast(list[dict[Any, Any]], area_alerts):
@@ -2966,7 +2966,7 @@ async def api_alerts(
                     if alert_id:
                         merged[alert_id] = {**alert, "monitored_locations": ["Viewport Area"]}
             for (_, _, label), alerts_for_point in zip(sample_points, point_alerts):
-                if isinstance(alerts_for_point, Exception):
+                if isinstance(alerts_for_point, BaseException):
                     continue
                 for alert in cast(list[dict[Any, Any]], alerts_for_point):
                     alert_id = str(alert.get("id") or "").strip()
