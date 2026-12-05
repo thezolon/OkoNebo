@@ -41,6 +41,14 @@ class DebugObservabilityTests(unittest.TestCase):
         self.assertEqual(body["observability"].get("stability"), "stable")
         self.assertTrue(body["observability"].get("recommendations"))
 
+    def test_debug_exposes_version_and_delivery_stats_for_admin_status(self):
+        body = self.client.get("/api/debug").json()
+        self.assertTrue(body.get("version"))
+        for channel in ("webhook", "push"):
+            stats = body["delivery"][channel]
+            self.assertIn("sent", stats)
+            self.assertIn("failed", stats)
+
     def test_debug_observability_degraded_on_high_retry_exhaustion(self):
         with patch(
             "app.main.wc.get_upstream_call_stats",

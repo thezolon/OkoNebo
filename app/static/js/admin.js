@@ -323,6 +323,214 @@ function startObservabilityPolling() {
     OBS_POLL_TIMER = setInterval(loadObservabilityAuto, OBS_POLL_INTERVAL_MS);
 }
 
+// ---- System Status view -------------------------------------------------------
+// Operator telemetry moved here from the viewer. Everything comes from one GET of
+// /api/debug. Every server-supplied string is set via textContent or escapeHtml.
+const SYSSTATUS_POLL_MS = 45000;
+let SYSSTATUS_TIMER = null;
+let SYSSTATUS_OPEN = true;
+let SYSSTATUS_LOADING = false;
+
+function sysEl(id) {
+    return document.getElementById(id);
+}
+
+function sysSetText(id, text, level) {
+    const el = sysEl(id);
+    if (!el) return;
+    el.textContent = text;
+    el.classList.remove('online', 'offline');
+    if (level === 'ok') el.classList.add('online');
+    else if (level === 'bad') el.classList.add('offline');
+}
+
+function sysFormatDuration(seconds) {
+    const total = Number(seconds);
+    if (!Number.isFinite(total) || total < 0) return '--';
+    const d = Math.floor(total / 86400);
+    const h = Math.floor((total % 86400) / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    if (d > 0) return `${d}d ${h}h`;
+    if (h > 0) return `${h}h ${m}m`;
+    return `${m}m`;
+}
+
+function sysTable(headers, rows, emptyText) {
+    if (!rows.length) return `<div class="pws-meta">${escapeHtml(emptyText)}</div>`;
+    const head = headers.map((h) => `<th>${escapeHtml(h)}</th>`).join('');
+    const body = rows.map((row) => `<tr>${row.map((cell) => `<td>${escapeHtml(cell)}</td>`).join('')}</tr>`).join('');
+    return `<table class="status-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
+function sysLevelTone(level) {
+    const raw = String(level || '').toLowerCase();
+    if (raw === 'high' || raw === 'degraded' || raw === 'flapping') return 'bad';
+    if (raw === 'normal' || raw === 'healthy' || raw === 'stable') return 'ok';
+    return '';
+}
+
+function sysDate(epochValue) {
+    const n = Number(epochValue);
+    if (!Number.isFinite(n) || n <= 0) return '--';
+    return new Date(n > 1e12 ? n : n * 1000).toLocaleString();
+}
+
+function renderSystemStatus(data) {
+    const obs = data?.observability || {};
+    const upstream = data?.upstream_calls || {};
+    const counts = upstream.counts && typeof upstream.counts === 'object' ? upstream.counts : {};
+    const retries = upstream.retries && typeof upstream.retries === 'object' ? upstream.retries : {};
+
+    sysSetText('sysstatus-overall', String(obs.overall || 'unknown').toUpperCase(), sysLevelTone(obs.overall));
+    sysSetText('sysstatus-version', String(data?.version || '--'));
+    sysSetText('sysstatus-uptime', sysFormatDuration(data?.uptime_seconds));
+    sysSetText('sysstatus-retry', prettyPressureLevel(obs.retry_pressure), sysLevelTone(obs.retry_pressure));
+    sysSetText('sysstatus-cache', prettyPressureLevel(obs.cache_pressure), sysLevelTone(obs.cache_pressure));
+    sysSetText('sysstatus-rate', prettyPressureLevel(obs.rate_limit_pressure), sysLevelTone(obs.rate_limit_pressure));
+    const flaps = Number(obs.flaps_10m || 0);
+    const sinceChange = Number(obs.seconds_since_last_change);
+    sysSetText(
+        'sysstatus-stability',
+        `${String(obs.stability || 'stable')} (${flaps} flaps/10m, ${obs.transitions_total || 0} changes total, last change ${Number.isFinite(sinceChange) ? sysFormatDuration(sinceChange) : '--'} ago)`,
+        sysLevelTone(obs.stability),
+    );
+    sysSetText(
+        'sysstatus-persist',
+        data?.settings_persistent === false ? 'Not persistent (settings lost on restart)' : 'OK',
+        data?.settings_persistent === false ? 'bad' : 'ok',
+    );
+
+    const recsEl = sysEl('sysstatus-recs');
+    if (recsEl) {
+        const recs = Array.isArray(obs.recommendations) ? obs.recommendations : [];
+        recsEl.replaceChildren();
+        (recs.length ? recs : ['No recommendations. Telemetry looks healthy.']).forEach((rec) => {
+            const li = document.createElement('li');
+            li.textContent = String(rec);
+            recsEl.appendChild(li);
+        });
+    }
+
+    const names = Array.from(new Set([...Object.keys(counts), ...Object.keys(retries)])).sort();
+    const upstreamRows = names.map((name) => {
+        const r = retries[name] && typeof retries[name] === 'object' ? retries[name] : {};
+        return [name, counts[name] ?? 0, r.attempted ?? 0, r.exhausted ?? 0];
+    });
+    upstreamRows.push(['Total', upstream.total ?? 0, obs.retry_attempted_total ?? 0, obs.retry_exhausted_total ?? 0]);
+    const upstreamEl = sysEl('sysstatus-upstream');
+    if (upstreamEl) {
+        upstreamEl.innerHTML = sysTable(['Upstream', 'Calls', 'Retries attempted', 'Retries exhausted'], upstreamRows, 'No upstream calls yet.');
+    }
+    const cr = upstream.cache_runtime && typeof upstream.cache_runtime === 'object' ? upstream.cache_runtime : {};
+    const crEl = sysEl('sysstatus-cache-runtime');
+    if (crEl) {
+        crEl.textContent = `Cache: ${Number(cr.memory_hit || 0)} memory hits, ${Number(cr.sqlite_hit || 0)} database hits, ${Number(cr.miss || 0)} misses (hit ratio ${(Number(obs.cache_hit_ratio || 0) * 100).toFixed(1)}% over ${Number(obs.cache_lookups || 0)} lookups).`;
+    }
+
+    const outcomes = data?.provider_outcomes && typeof data.provider_outcomes === 'object' ? data.provider_outcomes : {};
+    const outcomeRows = Object.keys(outcomes).sort().map((key) => {
+        const parts = key.split(':');
+        return [parts[0] || key, parts[1] || '', parts.slice(2).join(':') || '', outcomes[key]];
+    });
+    const outcomesEl = sysEl('sysstatus-outcomes');
+    if (outcomesEl) {
+        outcomesEl.innerHTML = sysTable(['Endpoint', 'Provider', 'Outcome', 'Count'], outcomeRows, 'No provider outcomes recorded yet.');
+    }
+
+    const rl = data?.rate_limit || {};
+    const wh = data?.delivery?.webhook || {};
+    const push = data?.delivery?.push || {};
+    const deliveryEl = sysEl('sysstatus-delivery');
+    if (deliveryEl) {
+        deliveryEl.innerHTML = sysTable(['Item', 'Value'], [
+            ['Rate-limit blocks (total)', rl.blocked_total ?? 0],
+            ['Rate-limit active clients', `${rl.active_clients ?? 0} (limit ${rl.max_requests_per_window ?? '--'} per ${rl.window_seconds ?? '--'}s)`],
+            ['Webhooks sent / failed', `${wh.sent ?? 0} / ${wh.failed ?? 0}`],
+            ['Push notifications sent / failed', `${push.sent ?? 0} / ${push.failed ?? 0}`],
+        ], '');
+    }
+
+    const clientEl = sysEl('sysstatus-client');
+    if (clientEl) {
+        const c = data?.client;
+        if (!c || typeof c !== 'object' || !Object.keys(c).length) {
+            clientEl.innerHTML = '<div class="pws-meta">No dashboard has reported a snapshot since the server started.</div>';
+        } else {
+            const icon = c.icon_health && typeof c.icon_health === 'object' ? c.icon_health : {};
+            clientEl.innerHTML = sysTable(['Item', 'Value'], [
+                ['Received', sysDate(data.client_updated_at)],
+                ['Reason', c.reason ?? '--'],
+                ['Viewer offline', c.offline ? 'yes' : 'no'],
+                ['Last viewer sync', sysDate(c.last_sync)],
+                ['Storm mode', c.storm_mode ? 'on' : 'off'],
+                ['Auto-refresh', c.auto_refresh ? `on (${Math.round(Number(c.refresh_interval_ms || 0) / 60000)} min)` : 'off'],
+                ['Radar provider', c.radar_provider ?? '--'],
+                ['In-flight requests', c.inflight_requests ?? 0],
+                ['Icon fallbacks', icon.fallback_count ?? 0],
+                ['Last failed icon', icon.last_failed_url ?? '--'],
+            ], '');
+        }
+    }
+}
+
+function setSystemStatusError(message) {
+    const el = sysEl('sysstatus-error');
+    if (!el) return;
+    el.textContent = message || '';
+    el.style.display = message ? '' : 'none';
+}
+
+async function loadSystemStatus() {
+    if (SYSSTATUS_LOADING) return;
+    SYSSTATUS_LOADING = true;
+    const btn = sysEl('sysstatus-refresh-btn');
+    if (btn) btn.disabled = true;
+    try {
+        const data = await api('/debug');
+        renderSystemStatus(data);
+        setSystemStatusError('');
+        const updated = sysEl('sysstatus-updated');
+        if (updated) updated.textContent = `As of ${new Date().toLocaleTimeString()}`;
+    } catch (err) {
+        setSystemStatusError(`System status load failed: ${err.message}`);
+    } finally {
+        SYSSTATUS_LOADING = false;
+        if (btn) btn.disabled = false;
+    }
+}
+
+function systemStatusShouldPoll() {
+    return SYSSTATUS_OPEN && document.visibilityState !== 'hidden';
+}
+
+function startSystemStatusPolling() {
+    if (SYSSTATUS_TIMER) clearInterval(SYSSTATUS_TIMER);
+    SYSSTATUS_TIMER = setInterval(() => {
+        if (systemStatusShouldPoll()) loadSystemStatus();
+    }, SYSSTATUS_POLL_MS);
+}
+
+function setupSystemStatus() {
+    const toggle = sysEl('sysstatus-toggle-btn');
+    const body = sysEl('sysstatus-body');
+    const refresh = sysEl('sysstatus-refresh-btn');
+    if (refresh) refresh.addEventListener('click', loadSystemStatus);
+    if (toggle && body) {
+        toggle.addEventListener('click', () => {
+            SYSSTATUS_OPEN = !SYSSTATUS_OPEN;
+            body.style.display = SYSSTATUS_OPEN ? '' : 'none';
+            toggle.textContent = SYSSTATUS_OPEN ? 'Hide' : 'Show';
+            toggle.setAttribute('aria-expanded', SYSSTATUS_OPEN ? 'true' : 'false');
+            if (SYSSTATUS_OPEN) loadSystemStatus();
+        });
+    }
+    document.addEventListener('visibilitychange', () => {
+        if (systemStatusShouldPoll()) loadSystemStatus();
+    });
+    startSystemStatusPolling();
+    return loadSystemStatus();
+}
+
 async function api(path, method = 'GET', body = null, includeAuth = true) {
     const headers = { 'Content-Type': 'application/json' };
     if (includeAuth) {
@@ -931,6 +1139,7 @@ async function init() {
     }
     await loadObservability();
     startObservabilityPolling();
+    await setupSystemStatus();
 }
 
 document.addEventListener('DOMContentLoaded', () => {

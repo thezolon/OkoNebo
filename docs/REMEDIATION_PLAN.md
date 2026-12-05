@@ -204,7 +204,7 @@ The detector is the small half of this. The real finding was the **design specif
 
 | # | Item | Rationale |
 |---|---|---|
-| 5.1 | **Move System Status + Ops Timeline to admin** *(decided)* | Retry pressure, cache pressure, flap counts and upstream call totals are operator telemetry in a viewer whose user wants to know if it will rain. Reclaims the right rail. |
+| 5.1 | **Move System Status + Ops Timeline to admin** *(decided; done — the viewer panels, their timers and `/api/debug` polling are gone; admin has a System Status section fed from `/api/debug`; the viewer still posts its client snapshot)* | Retry pressure, cache pressure, flap counts and upstream call totals are operator telemetry in a viewer whose user wants to know if it will rain. Reclaims the right rail. |
 | 5.2 | **Persist all viewer preferences** *(decided — treated as a bug)* | Units, radar provider, overlay, opacity, speed, alert/forecast filters, refresh interval. Panel collapse already persists; inconsistent persistence is worse than none. |
 | 5.3 | **Render METAR and tides as an optional user-selectable layer** *(decided)* | Both are configurable providers in first-run *and* admin with **zero rendering surface in the viewer** — while Retry Pressure gets a dedicated tile. The clearest symptom of "composition follows what the backend emits". Decision #2: build them as an opt-in layer/choice rather than always-on, so they earn space only when wanted. |
 | 5.4 | Explain or remove "Storm: Elevated" | A locally-invented weighted index displayed as a peer to the NWS/OWM/PWS provenance dots, explained in no tooltip, no help page, nowhere. Either document it in-UI or stop giving it NWS-level authority. |
@@ -238,7 +238,7 @@ The detector is the small half of this. The real finding was the **design specif
 | # | Item |
 |---|---|
 | 7.1 | Gate all four timers on `visibilitychange`. Zero guards exist in `app.js` — while `admin.js:296` already has the pattern. A phone in a pocket polls the Pi forever. |
-| 7.2 | Stop rebuilding collapsed panels. `renderTimeline()` runs on the 30s loop and rebuilds the entire list, but `#timeline-section` is `data-default-collapsed` — a hidden DOM subtree rebuilt every 30 seconds, indefinitely. |
+| 7.2 | *(Resolved by 5.1: the timeline panel no longer exists.)* Stop rebuilding collapsed panels. `renderTimeline()` runs on the 30s loop and rebuilds the entire list, but `#timeline-section` is `data-default-collapsed` — a hidden DOM subtree rebuilt every 30 seconds, indefinitely. |
 | 7.3 | `loading="lazy" decoding="async"` on forecast and hourly icons — 48 hourly icons load eagerly, ~40 off-screen. Zero `loading=`/`decoding=` attributes exist anywhere. |
 | 7.4 | Diff-and-patch instead of `innerHTML = ''` + full rebuild (30 sites). |
 

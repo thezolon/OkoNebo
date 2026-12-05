@@ -38,6 +38,53 @@
                 </div>
             </div>
 
+            <section class="panel-sec" id="system-status-section">
+                <div class="panel-sec-hdr">
+                    <h3>System Status</h3>
+                    <div style="display:flex; gap:8px; align-items:center;">
+                        <span id="sysstatus-updated" class="pws-meta">Not loaded yet</span>
+                        <button id="sysstatus-refresh-btn" class="map-btn" type="button">Refresh</button>
+                        <button id="sysstatus-toggle-btn" class="map-btn" type="button" aria-expanded="true" aria-controls="sysstatus-body">Hide</button>
+                    </div>
+                </div>
+                <div id="sysstatus-body" class="setup-body">
+                    <div id="sysstatus-error" class="setup-status warn" role="alert" style="display:none;"></div>
+                    <div class="pws-meta">Operator telemetry for this server. Refreshes about every 45 seconds while this section is open and the tab is visible.</div>
+                    <div class="debug-grid" id="sysstatus-summary">
+                        <div class="debug-row"><span class="debug-lbl">Overall</span><span id="sysstatus-overall" class="debug-val">--</span></div>
+                        <div class="debug-row"><span class="debug-lbl">Version</span><span id="sysstatus-version" class="debug-val">--</span></div>
+                        <div class="debug-row"><span class="debug-lbl">Uptime</span><span id="sysstatus-uptime" class="debug-val">--</span></div>
+                        <div class="debug-row"><span class="debug-lbl">Retry pressure</span><span id="sysstatus-retry" class="debug-val">--</span></div>
+                        <div class="debug-row"><span class="debug-lbl">Cache pressure</span><span id="sysstatus-cache" class="debug-val">--</span></div>
+                        <div class="debug-row"><span class="debug-lbl">Rate-limit pressure</span><span id="sysstatus-rate" class="debug-val">--</span></div>
+                        <div class="debug-row"><span class="debug-lbl">Stability</span><span id="sysstatus-stability" class="debug-val">--</span></div>
+                        <div class="debug-row"><span class="debug-lbl">Settings persistence</span><span id="sysstatus-persist" class="debug-val">--</span></div>
+                    </div>
+                    <div>
+                        <div class="setup-lbl">Recommendations</div>
+                        <ul id="sysstatus-recs" class="status-list"><li>--</li></ul>
+                    </div>
+                    <div>
+                        <div class="setup-lbl">Upstream calls, retries and cache by provider</div>
+                        <div id="sysstatus-upstream" class="status-table-wrap"></div>
+                        <div id="sysstatus-cache-runtime" class="pws-meta"></div>
+                    </div>
+                    <div>
+                        <div class="setup-lbl">Provider outcomes (since start)</div>
+                        <div id="sysstatus-outcomes" class="status-table-wrap"></div>
+                    </div>
+                    <div>
+                        <div class="setup-lbl">Rate limiting and delivery</div>
+                        <div id="sysstatus-delivery" class="status-table-wrap"></div>
+                    </div>
+                    <div>
+                        <div class="setup-lbl">Last client debug snapshot</div>
+                        <div id="sysstatus-client" class="status-table-wrap"></div>
+                    </div>
+                    <div class="pws-meta">The server keeps counters and the latest client snapshot only; it does not keep a per-event history. The dashboard's old in-browser Ops Timeline was per-browser and is no longer shown.</div>
+                </div>
+            </section>
+
             <section class="panel-sec" id="setup-section">
                 <div class="panel-sec-hdr">
                     <h3>Runtime Setup</h3>
@@ -297,6 +344,6 @@
         </main>
     </div>
 
-    <script src="js/admin.js?v=6"></script>
+    <script src="js/admin.js?v=7"></script>
 </body>
 </html>
