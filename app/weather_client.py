@@ -535,6 +535,32 @@ async def _get_or_refresh_shared(
             raise
 
 
+async def _fetch_fresh(
+    key: str,
+    cache_type: str,
+    ttl: float,
+    producer: Callable[[], Awaitable[Any]],
+) -> Any:
+    """Always ask upstream, then store the answer for everyone else.
+
+    _get_or_refresh_shared answers from an expired entry and refreshes behind the
+    caller, which is right for a page load and wrong for a watcher: a loop that
+    polls once a minute would act on the previous minute's alerts every time.
+    A failure raises and leaves the cached entry alone.
+    """
+    refresh_lock = await _cache.get_refresh_lock(key)
+    async with refresh_lock:
+        _CACHE_RUNTIME_STATS["refresh"] += 1
+        try:
+            value = await producer()
+        except Exception:
+            _CACHE_RUNTIME_STATS["refresh_error"] += 1
+            raise
+        effective_ttl = _cache.effective_ttl(cache_type, int(ttl))
+        await _cache.set(key, value, ttl=effective_ttl, cache_type=cache_type)
+        return value
+
+
 async def get_current_history(lat: float, lon: float, hours: int = 6) -> dict[str, Any]:
     safe_hours = max(1, min(int(hours), 24))
     keys = {
@@ -804,7 +830,7 @@ async def get_hourly(lat: float, lon: float, user_agent: str) -> list[dict]:
     return [comfort.annotate_hour(dict(r), lat, lon) for r in rows]
 
 
-async def get_alerts(lat: float, lon: float, user_agent: str) -> list[dict]:
+async def get_alerts(lat: float, lon: float, user_agent: str, *, fresh: bool = False) -> list[dict]:
     key = f"alerts:{lat},{lon}"
 
     async def _producer() -> list[dict]:
@@ -830,10 +856,17 @@ async def get_alerts(lat: float, lon: float, user_agent: str) -> list[dict]:
             for f in raw.get("features", [])
         ]
 
+    if fresh:
+        return await _fetch_fresh(key, cache_type="alerts_nws", ttl=60, producer=_producer)
     return await _get_or_refresh_shared(key, cache_type="alerts_nws", ttl=60, producer=_producer)
 
 
-async def get_alerts_multi(locations: list[dict], user_agent: str) -> list[dict]:
+async def get_alerts_multi(locations: list[dict], user_agent: str, *, fresh: bool = False) -> list[dict]:
+    """Alerts for every monitored location, merged by id.
+
+    fresh=True bypasses the cache for this call and for each per-location fetch,
+    and is the only path that moves get_alerts_fetched_at().
+    """
     normalized_locations = [
         {
             "lat": float(loc["lat"]),
@@ -847,7 +880,7 @@ async def get_alerts_multi(locations: list[dict], user_agent: str) -> list[dict]
     )
     async def _producer() -> list[dict]:
         point_alerts = await asyncio.gather(
-            *(get_alerts(loc["lat"], loc["lon"], user_agent) for loc in normalized_locations)
+            *(get_alerts(loc["lat"], loc["lon"], user_agent, fresh=fresh) for loc in normalized_locations)
         )
 
         merged: dict[str, dict] = {}
@@ -867,10 +900,14 @@ async def get_alerts_multi(locations: list[dict], user_agent: str) -> list[dict]
             reverse=True,
         )
         _cache.set_threat_level(result)
+        return result
+
+    if fresh:
+        result = await _fetch_fresh(cache_key, cache_type="alerts_nws", ttl=60, producer=_producer)
+        # Stamped only here: every per-location fetch above really reached upstream.
         global _ALERTS_FETCHED_AT
         _ALERTS_FETCHED_AT = time.time()
         return result
-
     return await _get_or_refresh_shared(cache_key, cache_type="alerts_nws", ttl=60, producer=_producer)
 
 

@@ -95,6 +95,8 @@ class WatchLoopTests(unittest.IsolatedAsyncioTestCase):
         ):
             await main._run_threat_watch_cycle()
         fetch.assert_awaited_once()
+        # The watcher must bypass the cache; a cached read would be a cycle old.
+        self.assertIs(fetch.await_args.kwargs.get("fresh"), True)
         deliver.assert_awaited_once_with(alerts)
 
     async def test_cycle_survives_fetch_failure(self):
