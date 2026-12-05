@@ -7,7 +7,14 @@ __pycache__/
 .vscode/
 dist/
 .env
+.env.*
+!.env.example
 config.yaml
+# local backups and tool config (never commit)
+*.bak
+*.bak-*
+.mcp.json
+.claude/
 cache.db
 cache.db-*
 # SQLite databases now live together so WAL sidecars stay beside them
