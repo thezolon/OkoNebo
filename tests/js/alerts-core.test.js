@@ -192,3 +192,22 @@ test('selectAlerts does not mutate its inputs', () => {
     select({ homeAlerts, viewportAlerts: [vp('h1', 'Flood Warning', 'Severe')], viewportLoaded: true });
     assert.strictEqual(JSON.stringify(homeAlerts), snapshot);
 });
+
+test('warningHazard separates tornado, thunderstorm and flood warnings', () => {
+    assert.strictEqual(OkoAlerts.warningHazard({ event: 'Tornado Warning' }), 'tornado');
+    assert.strictEqual(OkoAlerts.warningHazard({ event: 'Severe Thunderstorm Warning' }), 'thunderstorm');
+    assert.strictEqual(OkoAlerts.warningHazard({ event: 'Flash Flood Warning' }), 'flood');
+    assert.strictEqual(OkoAlerts.warningHazard({ event: 'Snow Squall Warning' }), 'other');
+});
+
+test('warningHazard goes by the event, not by a tornado mention in the headline', () => {
+    const svr = { event: 'Severe Thunderstorm Warning', headline: 'Severe Thunderstorm Warning, tornado possible' };
+    assert.strictEqual(OkoAlerts.warningHazard(svr), 'thunderstorm');
+});
+
+test('warningHazard is null for anything that is not a warning', () => {
+    assert.strictEqual(OkoAlerts.warningHazard({ event: 'Tornado Watch' }), null);
+    assert.strictEqual(OkoAlerts.warningHazard({ event: 'Flood Advisory' }), null);
+    assert.strictEqual(OkoAlerts.warningHazard({ event: 'Special Weather Statement' }), null);
+    assert.strictEqual(OkoAlerts.warningHazard({}), null);
+});

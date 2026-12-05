@@ -648,11 +648,25 @@ function alertSevClass(sev) { return OkoAlerts.sevClass(sev); }
 function alertBannerTone(alert) { return OkoAlerts.bannerTone(alert); }
 function alertBannerLabel(alert, tone) { return OkoAlerts.bannerLabel(alert, tone); }
 
+// Warning polygons are coloured by hazard, following the convention used on
+// broadcast radar: tornado red, severe thunderstorm yellow, flood green.
+// `dark` picks a dark casing, for the light colours that vanish on a pale map.
+const WARNING_HAZARD_STYLES = {
+    tornado: { color: '#ff0a2f', weight: 6, fillOpacity: 0.34, dark: false },
+    thunderstorm: { color: '#ffd60a', weight: 4, fillOpacity: 0.2, dark: true },
+    flood: { color: '#22c55e', weight: 4, fillOpacity: 0.2, dark: true },
+    other: { color: '#e8590c', weight: 4, fillOpacity: 0.22, dark: false },
+};
+
 function alertMapStyle(feature) {
-    const tone = alertBannerTone(feature?.properties || {});
-    const severity = alertSevClass(feature?.properties?.severity);
+    const props = feature?.properties || {};
+    const hazard = WARNING_HAZARD_STYLES[OkoAlerts.warningHazard(props)];
+    if (hazard) {
+        return { color: hazard.color, weight: hazard.weight, opacity: 1, fillOpacity: hazard.fillOpacity };
+    }
+    const tone = alertBannerTone(props);
+    const severity = alertSevClass(props.severity);
     const colorByTone = {
-        warning: '#f05252',
         watch: '#ff8c3a',
         advisory: '#f2c94c',
         statement: '#5aa7d8',
@@ -665,23 +679,21 @@ function alertMapStyle(feature) {
         minor: 2,
         unknown: 2,
     };
-    // Warnings are never drawn thin, whatever severity the feed assigns.
-    const weight = Math.max(weightBySeverity[severity] || 2, tone === 'warning' ? 4 : 0);
 
     return {
         color: colorByTone[tone] || '#7e99b8',
-        weight,
+        weight: weightBySeverity[severity] || 2,
         opacity: 1,
-        fillOpacity: tone === 'warning' ? 0.22 : 0.1,
+        fillOpacity: 0.1,
     };
 }
 
 function alertMapCasingStyle(feature) {
-    const tone = alertBannerTone(feature?.properties || {});
+    const hazard = WARNING_HAZARD_STYLES[OkoAlerts.warningHazard(feature?.properties || {})];
     return {
-        color: '#ffffff',
-        weight: alertMapStyle(feature).weight + (tone === 'warning' ? 4 : 2.5),
-        opacity: tone === 'warning' ? 0.95 : 0.7,
+        color: hazard?.dark ? '#111827' : '#ffffff',
+        weight: alertMapStyle(feature).weight + (hazard ? 4 : 2.5),
+        opacity: hazard ? 0.95 : 0.7,
         fill: false,
         lineJoin: 'round',
     };
@@ -861,7 +873,10 @@ function ensureAlertLegend() {
                 <span class="alert-map-legend-chevron" aria-hidden="true">▾</span>
             </button>
             <div class="alert-map-legend-body">
-                <div class="alert-map-legend-row"><span class="legend-swatch warning"></span><span>Warning</span></div>
+                <div class="alert-map-legend-row"><span class="legend-swatch warning-tornado"></span><span>Tornado warning</span></div>
+                <div class="alert-map-legend-row"><span class="legend-swatch warning-thunderstorm"></span><span>Severe thunderstorm warning</span></div>
+                <div class="alert-map-legend-row"><span class="legend-swatch warning-flood"></span><span>Flood warning</span></div>
+                <div class="alert-map-legend-row"><span class="legend-swatch warning-other"></span><span>Other warning</span></div>
                 <div class="alert-map-legend-row"><span class="legend-swatch watch"></span><span>Watch</span></div>
                 <div class="alert-map-legend-row"><span class="legend-swatch advisory"></span><span>Advisory</span></div>
                 <div class="alert-map-legend-row"><span class="legend-swatch statement"></span><span>Statement</span></div>
@@ -1356,6 +1371,11 @@ function renderAlertPolygons() {
     }
     clearLayers();
     if (features.length === 0) return;
+
+    // Later features draw on top. A tornado warning often sits inside a larger
+    // thunderstorm warning, and it must never be the one that is covered.
+    const drawRank = (f) => (OkoAlerts.warningHazard(f.properties || {}) === 'tornado' ? 1 : 0);
+    features.sort((a, b) => drawRank(a) - drawRank(b));
     alertPolygonSignature = signature;
 
     // A warning sits on top of the heaviest radar returns, which are the same
@@ -1394,6 +1414,16 @@ function renderAlertPolygons() {
                     ${synthetic}
                 </div>
             `, { maxHeight: 240, autoPanPadding: [16, 16] });
+            // Colour alone fails for a viewer who cannot tell red from yellow or
+            // green, so the one polygon that matters most also says what it is.
+            if (OkoAlerts.warningHazard(props) === 'tornado') {
+                layer.bindTooltip('TORNADO', {
+                    permanent: true,
+                    direction: 'center',
+                    className: 'alert-polygon-label tornado',
+                    interactive: false,
+                });
+            }
             // Clicking a polygon only opens its popup. It used to zoom the map as
             // well, which threw away the wider view someone watching a storm wants.
             // The alert card in the list still zooms to its polygon.
