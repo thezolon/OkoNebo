@@ -1,10 +1,10 @@
-const CACHE_NAME = 'okonebo-static-v20';
+const CACHE_NAME = 'okonebo-static-v21';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
   '/css/style.css?v=15',
   '/js/alerts-core.js?v=2',
-  '/js/app.js?v=20',
+  '/js/app.js?v=21',
   '/okonebo-icon.svg',
   '/okonebo-icon-192.svg',
   '/okonebo-icon-512.svg',
