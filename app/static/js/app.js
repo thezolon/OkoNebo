@@ -1010,9 +1010,19 @@ function renderMonitoredLocationMarkers() {
     monitoredLocationsLayer.addTo(radarMap);
 }
 
+// Stamped once per toggle-on so its timestamps (and the takeover signature built
+// from them) stay stable between renders instead of changing every 30 s.
+let _testAlertCache = null;
 function getTestAlert() {
-    if (!state.showTestAlert || !cache.config) return null;
+    if (!state.showTestAlert || !cache.config) {
+        _testAlertCache = null;
+        return null;
+    }
+    if (!_testAlertCache) _testAlertCache = buildTestAlert();
+    return _testAlertCache;
+}
 
+function buildTestAlert() {
     const { lat, lon, label } = cache.config;
     const ring = [
         [lon - 0.10, lat - 0.05],
@@ -2139,6 +2149,7 @@ const alertLane = {
     pending: null,        // in-flight fetchAlertData() promise
     timer: null,
     lastJson: '',
+    renderedKey: '',
     takeoverSig: '',
     staleBarText: '',
     stormOverride: null,  // null | 'on' | 'off' -- the user's manual Storm Mode choice
@@ -2222,10 +2233,17 @@ function syncAutoStormMode() {
 
 // Every surface that shows alerts, derived from one selection. Cheap enough to
 // run every 30 seconds; leaves radar, forecast, hourly and the rest alone.
-function renderAlertSurfaces() {
-    renderAlertList();
+function renderAlertSurfaces({ onlyIfChanged = false } = {}) {
+    // The fast lane passes onlyIfChanged: rebuilding the list and polygons every
+    // 30 s would collapse a card the reader has open, drop focus, and re-announce
+    // the whole aria-live list. The ticker/takeover/status paths already compare
+    // before writing.
+    const key = `${alertLane.lastJson}|${state.timezone || ''}|${state.showTestAlert}`;
+    const unchanged = onlyIfChanged && key === alertLane.renderedKey;
+    alertLane.renderedKey = key;
+    if (!unchanged) renderAlertList();
     updateAlertTicker(currentAlertSelection());
-    renderAlertPolygons();
+    if (!unchanged) renderAlertPolygons();
     syncAutoStormMode();
 }
 
@@ -2237,7 +2255,7 @@ async function runAlertFastLaneTick() {
         // Counted in fetchAlertData; the surfaces below show the stale state.
     }
     try {
-        renderAlertSurfaces();
+        renderAlertSurfaces({ onlyIfChanged: true });
     } catch (err) {
         console.error('Alert fast lane render failed', err);
     }
@@ -2520,7 +2538,7 @@ function renderStaleBar(freshness) {
     if (!bar) return;
     let text = '';
     if (freshness.state === 'stale') {
-        const ref = alertLane.asOf != null && alertLane.lastOkAt != null ? Math.min(alertLane.asOf * 1000, alertLane.lastOkAt) : alertLane.lastOkAt;
+        const ref = alertLane.asOf != null && alertLane.lastOkAt != null ? Math.min(alertLane.asOf * 1000, alertLane.lastOkAt) : (alertLane.lastOkAt ?? state.lastSyncTimestamp);
         const when = ref != null ? formatHM(Math.round(ref / 1000)) : 'never';
         text = `ALERT DATA IS STALE — last updated ${when}. This screen may be missing new warnings.`;
     }
@@ -2600,15 +2618,21 @@ function updateAlertTicker(selection) {
     const realAlerts = alerts.filter((a) => !a.synthetic);
 
     const tone = realAlerts.length ? topAlert.tone : 'test';
-    ticker.className = `alert-ticker ${tone}`;
-    tickerLabel.textContent = alertBannerLabel(topAlert.alert, topAlert.tone);
-    document.getElementById('ticker-text').textContent = alerts
+    // Write only on change: this is a role="alert" region and the marquee restarts
+    // whenever its text node is replaced.
+    const className = `alert-ticker ${tone}`;
+    if (ticker.className !== className) ticker.className = className;
+    const labelText = alertBannerLabel(topAlert.alert, topAlert.tone);
+    if (tickerLabel.textContent !== labelText) tickerLabel.textContent = labelText;
+    const tickerText = alerts
         .map((a) => {
             const expires = a.expires ? `, expires ${formatTime(a.expires)}` : '';
             const prefix = a.synthetic ? 'TEST — ' : '';
             return `${prefix}${a.event || a.headline || 'Alert'}${expires}`;
         })
         .join(' | ');
+    const textEl = document.getElementById('ticker-text');
+    if (textEl.textContent !== tickerText) textEl.textContent = tickerText;
     syncTopOffset();
     refreshAlertStatus(selection);
 }
@@ -3776,7 +3800,7 @@ async function updateRadarFrame() {
         }
         const frame = radarFrames[currentRFrameIndex];
         const time = new Date(frame.time * 1000);
-        document.getElementById('radar-time').textContent = time.toLocaleTimeString();
+        document.getElementById('radar-time').textContent = time.toLocaleTimeString([], localeTimeOptions());
 
         clearRadarOverlay();
         radarOverlayLayer = L.tileLayer(`${radarHost}${frame.path}/256/{z}/{x}/{y}/2/1_1.png`, {
@@ -3974,12 +3998,17 @@ async function loadStormMode(forceFetch = false) {
     renderDebugPanel();
 }
 
+let _refreshGeneration = 0;
 function configureAutoRefresh() {
     clearTimers();
+    // Automatic Storm Mode can reconfigure from inside a refresh the timer itself
+    // started; the generation stops that refresh's own finally{} from chaining a
+    // second loop alongside the new one.
+    const generation = ++_refreshGeneration;
     if (!state.autoRefresh) return;
 
     const scheduleNext = () => {
-        if (!state.autoRefresh) return;
+        if (!state.autoRefresh || generation !== _refreshGeneration) return;
         const baseMs = state.stormMode ? STORM_MODE_INTERVAL_MS : state.refreshIntervalMs;
         const jitterSpan = Math.max(1, Math.round(baseMs * REFRESH_JITTER_MAX_RATIO));
         const jitter = Math.floor(Math.random() * (jitterSpan * 2 + 1)) - jitterSpan;
