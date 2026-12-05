@@ -23,7 +23,7 @@ DEFAULT_TTL = {
 
     # Provider-specific buckets (used by weather_client cache_type values)
     "point_nws": 86400,
-    "alerts_nws": 300,
+    "alerts_nws": 60,
     "current_nws": 300,
     "forecast_nws": 900,
     "hourly_nws": 900,
@@ -59,7 +59,7 @@ STORM_APPROACHING_TTL = {
     "owm": 300,
 
     "point_nws": 86400,
-    "alerts_nws": 180,
+    "alerts_nws": 60,
     "current_nws": 180,
     "forecast_nws": 600,
     "hourly_nws": 300,
@@ -95,7 +95,7 @@ ACTIVE_STORM_TTL = {
     "owm": 300,
 
     "point_nws": 86400,
-    "alerts_nws": 120,
+    "alerts_nws": 60,
     "current_nws": 120,
     "forecast_nws": 300,
     "hourly_nws": 300,
@@ -350,48 +350,6 @@ class WeatherCache:
                 }
             )
         return points
-
-    def get_threat_level(self, alerts: list) -> str:
-        """
-        Determine threat level based on current alerts.
-        
-        Args:
-            alerts: List of alert dictionaries from NWS API
-        
-        Returns:
-            "default", "approaching", or "active"
-        """
-        if not alerts:
-            return "default"
-
-        # Check for severe/urgent alerts (Tornado Warning, Severe Thunderstorm Warning, etc.)
-        severe_keywords = {
-            "tornado warning",
-            "severe thunderstorm warning",
-            "flash flood warning",
-            "extreme wind warning",
-        }
-
-        watch_keywords = {
-            "tornado watch",
-            "severe thunderstorm watch",
-            "winter weather watch",
-            "flood watch",
-        }
-
-        for alert in alerts:
-            event = alert.get("event", "").lower()
-            if any(kw in event for kw in severe_keywords):
-                return "active"
-
-        # If we have watches or lower-severity alerts, assume approaching
-        for alert in alerts:
-            event = alert.get("event", "").lower()
-            if any(kw in event for kw in watch_keywords):
-                return "approaching"
-
-        # Check forecast if available (basic check for "chance of" or "likely" in description)
-        return "default"
 
     def stats(self) -> Dict[str, Any]:
         """Get cache statistics."""

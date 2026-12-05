@@ -29,6 +29,7 @@ sensor:
       - wind_bearing
       - condition
       - threat_level
+      - threat_tier
       - alerts_count
       - max_alert_severity
       - alerts
@@ -40,11 +41,12 @@ sensor:
 
 ```json
 {
-  "state": "default",
+  "state": "normal",
   "available": true,
-  "threat_level": "default",
+  "threat_level": "normal",
+  "threat_tier": "none",
   "alerts_count": 0,
-  "max_alert_severity": null,
+  "max_alert_severity": "none",
   "location": { "label": "Home", "lat": 36.15, "lon": -95.99, "timezone": "America/Chicago" },
   "temperature": 72.3,
   "humidity": 55,
@@ -68,7 +70,19 @@ sensor:
 }
 ```
 
-The `state` field is one of `"default"`, `"approaching"`, or `"active"` — the weather threat level based on active NWS alerts.
+The `state` and `threat_level` fields are one of `"normal"` (no alerts affect a monitored location), `"approaching"`, or `"active"`. Note that this endpoint reports the no-alert state as `"normal"`, while webhooks report it as `"default"`.
+
+`threat_tier` is the finer-grained value: `none`, `advisory`, `watch`, `warning` or `emergency`.
+
+| `threat_tier` | `state` / `threat_level` |
+|---------------|--------------------------|
+| `none` | `normal` |
+| `advisory` | `approaching` |
+| `watch` | `approaching` |
+| `warning` | `active` |
+| `emergency` | `active` |
+
+`active` now means a warning-tier alert (or higher) is in effect; a watch is `approaching`. See [webhooks.md](webhooks.md) for how alerts are assigned to tiers. `max_alert_severity` is the lowercase NWS severity of the most severe alert, or `"none"` when there are no alerts.
 
 ### Condition values
 

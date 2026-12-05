@@ -39,6 +39,7 @@ from pywebpush import WebPushException, webpush
 from app import weather_client as wc
 from app.astro import compute_astro
 from app import storm
+from app import threat
 from app.redaction import install_logging_redaction, redact_text, redact_value
 from app.secure_settings import SecureSettingsStore
 
@@ -157,6 +158,7 @@ AGENT_SCOPE_BY_PATH: dict[str, str] = {
     "/api/forecast": "weather.read",
     "/api/hourly": "weather.read",
     "/api/alerts": "weather.read",
+    "/api/threat": "weather.read",
     "/api/firewatch": "weather.read",
     "/api/metar": "weather.read",
     "/api/tides": "weather.read",
@@ -529,7 +531,9 @@ _ASTRO_CACHE: dict[str, Any] = {"expires_at": 0, "key": None, "payload": None}
 _ASTRO_CACHE_TTL_SECONDS = 21600
 
 # Webhook state: stored in secure_settings, fired on threat-level transitions
-_LAST_THREAT_LEVEL: str = "default"
+_THREAT_STATE_STORE_KEY = "threat.monitor_state"
+_THREAT_WATCH_TASK: asyncio.Task | None = None
+_THREAT_WATCH_STOP: asyncio.Event | None = None
 _WEBHOOK_DELIVERY_STATS: dict[str, int] = {"sent": 0, "failed": 0}
 _WEBHOOK_STORE_KEY = "webhooks.config"
 _PUSH_SUBSCRIPTIONS_STORE_KEY = "push.subscriptions"
@@ -662,9 +666,62 @@ async def _startup_cache_warm_loop() -> None:
     _CACHE_WARM_TASK = asyncio.create_task(_cache_warm_loop(_CACHE_WARM_STOP))
 
 
+def _threat_watch_interval_seconds() -> int:
+    try:
+        configured = int(os.getenv("THREAT_WATCH_INTERVAL_SEC", "60"))
+    except ValueError:
+        configured = 60
+    return max(30, min(configured, 600))
+
+
+async def _run_threat_watch_cycle() -> None:
+    """One poll: fetch alerts, then notify. Never raises, so the loop survives upstream trouble."""
+    try:
+        alerts = await wc.get_alerts_multi(ALERT_LOCATIONS, USER_AGENT)
+        await _check_threat_transition_and_fire_webhooks(alerts)
+    except Exception as exc:
+        LOGGER.warning(f"Threat watch cycle failed: {redact_text(str(exc))}")
+
+
+async def _threat_watch_loop(stop_event: asyncio.Event) -> None:
+    interval_seconds = _threat_watch_interval_seconds()
+    while not stop_event.is_set():
+        await _run_threat_watch_cycle()
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=interval_seconds)
+        except asyncio.TimeoutError:
+            pass
+
+
+def _ensure_threat_watch_running() -> None:
+    """Start the watch loop once setup is complete and there is somewhere to watch."""
+    global _THREAT_WATCH_TASK, _THREAT_WATCH_STOP
+    if not FIRST_RUN_COMPLETE or not ALERT_LOCATIONS:
+        return
+    if _THREAT_WATCH_TASK and not _THREAT_WATCH_TASK.done():
+        return
+    _THREAT_WATCH_STOP = asyncio.Event()
+    _THREAT_WATCH_TASK = asyncio.create_task(_threat_watch_loop(_THREAT_WATCH_STOP))
+
+
+@app.on_event("startup")
+async def _startup_threat_watch_loop() -> None:
+    _ensure_threat_watch_running()
+
+
 @app.on_event("shutdown")
 async def _shutdown_weather_http_clients() -> None:
-    global _CACHE_WARM_TASK, _CACHE_WARM_STOP
+    global _CACHE_WARM_TASK, _CACHE_WARM_STOP, _THREAT_WATCH_TASK, _THREAT_WATCH_STOP
+    if _THREAT_WATCH_STOP is not None:
+        _THREAT_WATCH_STOP.set()
+    if _THREAT_WATCH_TASK is not None:
+        _THREAT_WATCH_TASK.cancel()
+        try:
+            await _THREAT_WATCH_TASK
+        except (asyncio.CancelledError, Exception):
+            pass
+        _THREAT_WATCH_TASK = None
+    _THREAT_WATCH_STOP = None
     if _CACHE_WARM_STOP is not None:
         _CACHE_WARM_STOP.set()
     if _CACHE_WARM_TASK is not None:
@@ -915,26 +972,15 @@ def _ha_wind_bearing(raw: Any) -> Any:
     return cardinal_map.get(text)
 
 
-def _ha_threat_level(alerts: list[dict[str, Any]]) -> tuple[str, str, int]:
-    if not alerts:
-        return ("normal", "none", 0)
+def _ha_threat_level(alerts: list[dict[str, Any]]) -> tuple[str, str, int, str]:
+    """Home Assistant view of the threat ladder: (state, max_severity, count, tier).
 
-    severity_rank = {"extreme": 4, "severe": 3, "moderate": 2, "minor": 1, "unknown": 0}
-    max_rank = 0
-    max_severity = "unknown"
-
-    for alert in alerts:
-        sev = str(alert.get("severity") or "unknown").strip().lower()
-        rank = severity_rank.get(sev, 0)
-        if rank > max_rank:
-            max_rank = rank
-            max_severity = sev
-
-    if max_rank >= 3:
-        return ("active", max_severity, len(alerts))
-    if max_rank >= 1:
-        return ("approaching", max_severity, len(alerts))
-    return ("normal", max_severity, len(alerts))
+    The state strings are the legacy ones Home Assistant automations already use,
+    except that "no alerts" has always been reported as "normal", not "default".
+    """
+    assessment = threat.assess(alerts)
+    state = "normal" if assessment.level == "default" else assessment.level
+    return (state, assessment.max_severity, assessment.count, assessment.tier)
 
 
 # A slow provider used to cost the whole chain: providers were tried strictly one
@@ -1487,65 +1533,141 @@ async def _fire_webhook(url: str, payload: dict[str, Any]) -> None:
         _log_event("webhook.failed", None, level="warning", url=url, error=redact_text(str(exc)))
 
 
-async def _check_threat_transition_and_fire_webhooks(current_alerts: list[dict]) -> None:
-    """Detect threat level change and fire configured webhooks."""
-    global _LAST_THREAT_LEVEL
-    
-    # Compute current threat level
-    current_threat = "default"
-    if current_alerts:
-        has_active = any(a.get("status") == "active" for a in current_alerts)
-        current_threat = "active" if has_active else "approaching"
-    
-    # Check if transition occurred
-    if current_threat == _LAST_THREAT_LEVEL:
-        return
+def _threat_state_load() -> dict[str, Any] | None:
+    try:
+        value = SECURE_STORE.get_json(_THREAT_STATE_STORE_KEY, None)
+    except Exception as exc:
+        LOGGER.warning(f"Threat state unavailable, using memory only: {redact_text(str(exc))}")
+        return None
+    return value if isinstance(value, dict) else None
 
-    previous_threat = _LAST_THREAT_LEVEL
-    _LAST_THREAT_LEVEL = current_threat
-    webhooks = _load_webhooks()
-    
-    # Fire webhooks with transition info
-    payload = {
-        "event": "threat_level_transition",
-        "previous_level": previous_threat,
-        "current_level": current_threat,
-        "timestamp": int(time.time()),
-        "location": {
-            "lat": LAT,
-            "lon": LON,
-            "label": LABEL,
-            "timezone": TIMEZONE,
-        },
-        "alert_count": len(current_alerts),
-        "alerts": [
-            {
-                "event": alert.get("event") or alert.get("headline") or "Alert",
-                "severity": alert.get("severity"),
-                "status": alert.get("status"),
-                "expires": alert.get("expires"),
-            }
-            for alert in current_alerts[:3]
-        ],
+
+def _threat_state_save(state: dict[str, Any]) -> None:
+    # A failed save keeps the monitor's in-memory state; it only costs a repeat
+    # notification after a restart, which is the safe direction.
+    try:
+        SECURE_STORE.set_json(_THREAT_STATE_STORE_KEY, state)
+    except Exception as exc:
+        LOGGER.warning(f"Threat state not persisted: {redact_text(str(exc))}")
+
+
+_THREAT_MONITOR = threat.ThreatMonitor(_threat_state_load, _threat_state_save)
+_THREAT_DELIVERY_LOCK = asyncio.Lock()
+
+
+def _threat_location_block() -> dict[str, Any]:
+    return {"lat": LAT, "lon": LON, "label": LABEL, "timezone": TIMEZONE}
+
+
+def _threat_alert_summary(alert: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "event": alert.get("event") or alert.get("headline") or "Alert",
+        "severity": alert.get("severity"),
+        "status": alert.get("status"),
+        "expires": alert.get("expires"),
+        "tier": threat.classify_alert(alert),
     }
 
-    if current_threat in {"approaching", "active"}:
-        top_alert = current_alerts[0] if current_alerts else {}
-        push_payload = {
-            "title": f"OkoNebo: {current_threat.title()} threat",
-            "body": str(top_alert.get("event") or top_alert.get("headline") or f"{len(current_alerts)} alert(s) detected"),
-            "tag": f"okonebo-threat-{current_threat}",
+
+def _threat_push_text(alert: dict[str, Any] | None, count: int) -> tuple[str, str]:
+    """Hazard first: "Tornado Warning", then the headline or "until <expires>"."""
+    if not alert:
+        return ("OkoNebo: weather alert", f"{count} alert(s) detected")
+    title = str(alert.get("event") or alert.get("headline") or "Weather alert")[:80]
+    headline = str(alert.get("headline") or "").strip()
+    expires = str(alert.get("expires") or "").strip()
+    if headline:
+        body = headline
+    elif expires:
+        body = f"until {expires}"
+    else:
+        body = f"{count} alert(s) detected"
+    return (title, body[:200])
+
+
+def _threat_event_payloads(event: threat.ThreatEvent) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Build (webhook_payload, push_payload_or_None) for one threat event."""
+    current = event.current
+    if event.kind == "transition":
+        previous = event.previous or {}
+        ranked = sorted(event.alerts, key=lambda a: -threat.tier_rank(threat.classify_alert(a)))
+        payload: dict[str, Any] = {
+            "event": "threat_level_transition",
+            "previous_level": previous.get("level", "default"),
+            "current_level": current.level,
+            "previous_tier": previous.get("tier", "none"),
+            "current_tier": current.tier,
+            "timestamp": int(time.time()),
+            "location": _threat_location_block(),
+            "alert_count": len(event.alerts),
+            "alerts": [_threat_alert_summary(a) for a in ranked[:3]],
+        }
+        if current.level not in {"approaching", "active"}:
+            return payload, None
+        title, body = _threat_push_text(current.top_alert, len(event.alerts))
+        return payload, {
+            "title": title,
+            "body": body,
+            "tag": f"okonebo-threat-{current.level}",
             "url": "/",
             "data": payload,
         }
-        await _send_push_notifications(push_payload)
-    
-    for webhook in webhooks:
-        if webhook.get("enabled"):
+
+    alert = event.alert or {}
+    payload = {
+        "event": "alert_issued",
+        "timestamp": int(time.time()),
+        "location": _threat_location_block(),
+        "tier": event.tier,
+        "current_level": current.level,
+        "current_tier": current.tier,
+        "alert": _threat_alert_summary(alert),
+    }
+    title, body = _threat_push_text(alert, current.count)
+    return payload, {
+        "title": title,
+        "body": body,
+        "tag": f"okonebo-alert-{alert.get('id')}",
+        "url": "/",
+        "data": payload,
+    }
+
+
+async def _check_threat_transition_and_fire_webhooks(current_alerts: list[dict]) -> None:
+    """Observe the alerts and deliver whatever the threat monitor says is new.
+
+    Called by the background watch loop and by /api/alerts; the lock keeps the two
+    from sending the same notification twice. Failures are logged, never raised.
+    """
+    alerts = current_alerts if isinstance(current_alerts, list) else []
+    async with _THREAT_DELIVERY_LOCK:
+        try:
+            events = _THREAT_MONITOR.observe(alerts, time.time())
+        except Exception as exc:
+            LOGGER.warning(f"Threat assessment failed: {redact_text(str(exc))}")
+            return
+        if not events:
+            return
+        try:
+            webhooks = _load_webhooks()
+        except Exception as exc:
+            LOGGER.warning(f"Webhook list unavailable: {redact_text(str(exc))}")
+            webhooks = []
+
+        for event in events:
             try:
-                await _fire_webhook(webhook["url"], payload)
+                payload, push_payload = _threat_event_payloads(event)
+                if push_payload is not None:
+                    await _send_push_notifications(push_payload)
+                for webhook in webhooks:
+                    if webhook.get("enabled"):
+                        try:
+                            await _fire_webhook(webhook["url"], payload)
+                        except Exception as exc:
+                            LOGGER.warning(f"Webhook delivery error for {webhook['url']}: {redact_text(str(exc))}")
             except Exception as exc:
-                LOGGER.warning(f"Webhook delivery error for {webhook['url']}: {redact_text(str(exc))}")
+                LOGGER.warning(f"Threat notification failed: {redact_text(str(exc))}")
+
 
 # ---------------------------------------------------------------------------
 # API routes
@@ -2593,13 +2715,14 @@ async def api_ha_sensor():
     except Exception as exc:
         errors["astro"] = redact_text(str(exc))
 
-    threat_level, max_severity, alerts_count = _ha_threat_level(alerts)
+    threat_level, max_severity, alerts_count, threat_tier = _ha_threat_level(alerts)
     headlines = [str(a.get("headline") or a.get("event") or "").strip() for a in alerts][:5]
 
     return {
         "state": threat_level,
         "available": "current" not in errors,
         "threat_level": threat_level,
+        "threat_tier": threat_tier,
         "alerts_count": alerts_count,
         "max_alert_severity": max_severity,
         "location": {
@@ -2714,7 +2837,7 @@ async def api_tides(days: int = Query(default=2, ge=1, le=7)):
         "headline, description, instructions, expiry time, and GeoJSON geometry "
         "when polygon data is available. Duplicate alerts are de-duplicated and tagged "
         "with the monitored locations they affect. "
-        "Returns an empty list when no alerts are active. Cached 5 minutes."
+        "Returns an empty list when no alerts are active. Cached 1 minute."
     ),
     tags=["Weather"],
 )
@@ -2778,6 +2901,45 @@ async def api_alerts(
         return alerts
     except Exception as exc:
         raise HTTPException(status_code=502, detail=redact_text(str(exc))) from exc
+
+
+@app.get(
+    "/api/threat",
+    summary="Current threat tier",
+    description=(
+        "Summary of the highest-tier NWS alert affecting a monitored location: tier "
+        "(none, advisory, watch, warning, emergency), the legacy level (default, "
+        "approaching, active), alert count, maximum severity and the top alert. "
+        "Viewport-only alerts are not counted."
+    ),
+    tags=["Weather"],
+)
+async def api_threat():
+    try:
+        alerts = await wc.get_alerts_multi(ALERT_LOCATIONS, USER_AGENT)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=redact_text(str(exc))) from exc
+    assessment = threat.assess(alerts if isinstance(alerts, list) else [])
+    top = assessment.top_alert
+    return {
+        "tier": assessment.tier,
+        "level": assessment.level,
+        "count": assessment.count,
+        "max_severity": assessment.max_severity,
+        "top_alert": (
+            {
+                "id": top.get("id"),
+                "event": top.get("event"),
+                "severity": top.get("severity"),
+                "headline": top.get("headline"),
+                "expires": top.get("expires"),
+            }
+            if top
+            else None
+        ),
+        # The cache does not expose when the alerts were fetched; this is the read time.
+        "as_of": int(time.time()),
+    }
 
 
 @app.get(
@@ -3420,6 +3582,8 @@ async def api_settings_post(payload: dict[str, Any] = Body(...)):
             yaml.safe_dump(cfg, f, sort_keys=False)
 
         _apply_config(cfg)
+
+    _ensure_threat_watch_running()
 
     _log_event(
         "settings.saved",
