@@ -39,6 +39,7 @@ from pywebpush import WebPushException, webpush
 from app import weather_client as wc
 from app.astro import compute_astro
 from app import storm
+from app import storm_tracks
 from app import threat
 from app.redaction import install_logging_redaction, redact_text, redact_value
 from app.secure_settings import SecureSettingsStore
@@ -160,6 +161,7 @@ AGENT_SCOPE_BY_PATH: dict[str, str] = {
     "/api/alerts": "weather.read",
     "/api/threat": "weather.read",
     "/api/firewatch": "weather.read",
+    "/api/storm-tracks": "weather.read",
     "/api/metar": "weather.read",
     "/api/tides": "weather.read",
     "/api/aqi": "weather.read",
@@ -2007,6 +2009,7 @@ async def api_capabilities():
             {"name": "get_hourly", "endpoint": "/api/hourly", "scope": "weather.read"},
             {"name": "get_alerts", "endpoint": "/api/alerts", "scope": "weather.read"},
             {"name": "get_firewatch", "endpoint": "/api/firewatch", "scope": "weather.read"},
+            {"name": "get_storm_tracks", "endpoint": "/api/storm-tracks", "scope": "weather.read"},
             {"name": "get_metar", "endpoint": "/api/metar", "scope": "weather.read"},
             {"name": "get_tides", "endpoint": "/api/tides", "scope": "weather.read"},
             {"name": "get_pws", "endpoint": "/api/pws", "scope": "weather.read"},
@@ -2057,6 +2060,7 @@ async def api_agent_profile(request: Request):
             {"name": "get_hourly", "method": "GET", "path": "/api/hourly", "scope": "weather.read"},
             {"name": "get_alerts", "method": "GET", "path": "/api/alerts", "scope": "weather.read"},
             {"name": "get_firewatch", "method": "GET", "path": "/api/firewatch", "scope": "weather.read"},
+            {"name": "get_storm_tracks", "method": "GET", "path": "/api/storm-tracks", "scope": "weather.read"},
             {"name": "get_metar", "method": "GET", "path": "/api/metar", "scope": "weather.read"},
             {"name": "get_tides", "method": "GET", "path": "/api/tides", "scope": "weather.read"},
             {"name": "get_pws", "method": "GET", "path": "/api/pws", "scope": "weather.read"},
@@ -2916,6 +2920,41 @@ async def api_threat():
         "as_of": int(fetched_at) if fetched_at is not None else None,
         "stale": fetched_at is None or (now - fetched_at) > ALERTS_STALE_AFTER_SEC,
         "checked_at": int(now),
+    }
+
+
+@app.get(
+    "/api/storm-tracks",
+    summary="Radar-tracked storm cells in a map view",
+    description=(
+        "Significant storm cells inside a bounding box, from the NEXRAD storm-attribute "
+        "table (via Iowa Environmental Mesonet), one entry per storm with position, "
+        "heading, speed and hazard indicators. Tracks drawn from these are straight-line "
+        "extrapolations of radar motion, not NWS forecasts. Cached 2 minutes. If the feed "
+        "is unavailable the response is an empty list with available=false."
+    ),
+    tags=["Weather"],
+)
+async def api_storm_tracks(
+    min_lat: float = Query(ge=-90, le=90),
+    min_lon: float = Query(ge=-180, le=180),
+    max_lat: float = Query(ge=-90, le=90),
+    max_lon: float = Query(ge=-180, le=180),
+) -> dict[str, Any]:
+    lo_lat, hi_lat = sorted((float(min_lat), float(max_lat)))
+    lo_lon, hi_lon = sorted((float(min_lon), float(max_lon)))
+    now = time.time()
+    try:
+        raw = await wc.get_storm_cells_raw(USER_AGENT)
+    except Exception as exc:
+        # An optional overlay: its failure must never surface as a broken map.
+        LOGGER.warning(f"Storm cell feed unavailable: {redact_text(str(exc))}")
+        return {"available": False, "cells": [], "checked_at": int(now), "source": "NEXRAD storm attributes via IEM"}
+    return {
+        "available": True,
+        "cells": storm_tracks.cells_in_view(raw, lo_lat, lo_lon, hi_lat, hi_lon, now),
+        "checked_at": int(now),
+        "source": "NEXRAD storm attributes via IEM",
     }
 
 
