@@ -83,11 +83,39 @@ def redact_value(value: Any) -> Any:
     return value
 
 
+def _redact_log_args(args: Any) -> Any:
+    """Redact string log args in place of the structure, keeping arity and types."""
+    if isinstance(args, tuple):
+        return tuple(redact_text(item) if isinstance(item, str) else item for item in args)
+    if isinstance(args, dict):
+        return {
+            key: redact_text(item) if isinstance(item, str) else item
+            for key, item in args.items()
+        }
+    return args
+
+
 class SecretRedactingFilter(logging.Filter):
+    """Redact secrets from a log record without changing its shape.
+
+    The message and each string arg are redacted separately so the record keeps
+    its original arg tuple. Formatters such as uvicorn's AccessFormatter unpack
+    ``record.args`` themselves and break if it is flattened to an empty tuple.
+    """
+
     def filter(self, record: logging.LogRecord) -> bool:
         try:
-            record.msg = redact_text(record.getMessage())
-            record.args = ()
+            if record.args:
+                record.args = _redact_log_args(record.args)
+            elif isinstance(record.msg, str):
+                record.msg = redact_text(record.msg)
+            # With args, redacting the template itself could corrupt its
+            # placeholders (e.g. "token=%s"); check the formatted text instead
+            # and fall back to a flattened record only when a secret remains.
+            formatted = record.getMessage()
+            if formatted != redact_text(formatted):
+                record.msg = redact_text(formatted)
+                record.args = ()
         except Exception:
             return True
         return True
