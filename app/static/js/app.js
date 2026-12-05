@@ -1126,10 +1126,9 @@ function renderAlertPolygons() {
                     ${synthetic}
                 </div>
             `, { maxHeight: 240, autoPanPadding: [16, 16] });
-
-            layer.on('click', () => {
-                zoomToAlert(getAlertById(props.id));
-            });
+            // Clicking a polygon only opens its popup. It used to zoom the map as
+            // well, which threw away the wider view someone watching a storm wants.
+            // The alert card in the list still zooms to its polygon.
         },
     }).addTo(radarMap);
 
