@@ -101,6 +101,30 @@ test('describe: never echoes non-numeric fields', () => {
     assert.ok(!JSON.stringify(d).includes('<'));
 });
 
+test('describeApproach: distance, time and a caveat past an hour', () => {
+    const soon = OkoTracks.describeApproach({ location: 'Home', miss_mi: 1.8, eta_min: 25, confidence: 'fair' });
+    assert.deepStrictEqual(soon, { location: 'Home', where: 'about 2 mi', when: 'in about 25 min', low: false, caveat: '' });
+    const later = OkoTracks.describeApproach({ location: 'Home', miss_mi: 0.4, eta_min: 119, confidence: 'low' });
+    assert.strictEqual(later.where, 'under 1 mi');
+    assert.strictEqual(later.when, 'in about 1 h 59 min');
+    assert.ok(later.low && later.caveat.startsWith('Rough'));
+    assert.strictEqual(OkoTracks.describeApproach({ location: 'Home', miss_mi: 3, eta_min: 0 }).when, 'now');
+    assert.strictEqual(OkoTracks.describeApproach({ miss_mi: 3, eta_min: 10 }).location, 'your location');
+});
+
+test('describeApproach: nothing to say without numbers', () => {
+    for (const bad of [null, undefined, {}, { miss_mi: 'x', eta_min: 5 }, { miss_mi: 2 }]) {
+        assert.strictEqual(OkoTracks.describeApproach(bad), null);
+    }
+});
+
+test('durationText', () => {
+    assert.strictEqual(OkoTracks.durationText(0), 'now');
+    assert.strictEqual(OkoTracks.durationText(59), '59 min');
+    assert.strictEqual(OkoTracks.durationText(60), '1 h');
+    assert.strictEqual(OkoTracks.durationText(135), '2 h 15 min');
+});
+
 test('signature: stable for the same cells, changes when one moves', () => {
     const a = [cell(), cell({ id: 'AAA-B2', lat: 41 })];
     assert.strictEqual(OkoTracks.signature(a), OkoTracks.signature(a.map((c) => ({ ...c }))));

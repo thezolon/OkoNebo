@@ -15,7 +15,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"
           integrity="sha384-c6Rcwz4e4CITMbu/NBmnNS8yN2sC3cUElMEMfP3vqqKFp7GOYaaBBCqmaWBjmkjb"
           crossorigin="anonymous" />
-    <link rel="stylesheet" href="css/style.css?v=16">
+    <link rel="stylesheet" href="css/style.css?v=17">
 </head>
 <body>
     <div id="top-stack" class="top-stack">
@@ -94,6 +94,14 @@
                 <div class="source-age-card"><span class="source-age-lbl">OWM</span><span id="owm-age" class="source-age-val stale">--</span></div>
                 <div class="source-age-card"><span class="source-age-lbl">Alerts</span><span id="alerts-age" class="source-age-val stale">--</span></div>
             </div>
+
+            <section class="panel-sec" id="approaching-storms" hidden>
+                <div class="panel-sec-hdr">
+                    <h3>Approaching Storms</h3>
+                </div>
+                <div id="approaching-storms-list"></div>
+                <div class="approach-note">Straight-line radar estimates, not NWS forecasts.</div>
+            </section>
 
             <section class="panel-sec sidebar-alerts" id="alerts-section">
                 <div class="panel-sec-hdr">
@@ -437,7 +445,7 @@
             integrity="sha384-9MhbyIRcBVQiiC7FSd7T38oJNj2Zh+EfxS7/vjhBi4OOT78NlHSnzM31EZRWR1LZ"
             crossorigin="anonymous"></script>
     <script src="js/alerts-core.js?v=3"></script>
-    <script src="js/storm-tracks-core.js?v=1"></script>
-    <script src="js/app.js?v=24"></script>
+    <script src="js/storm-tracks-core.js?v=2"></script>
+    <script src="js/app.js?v=25"></script>
 </body>
 </html>

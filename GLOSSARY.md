@@ -53,3 +53,9 @@ _Avoid_: "storm" on its own, which also appears in storm index and Storm Mode.
 A straight-line projection of where a storm cell's current motion takes it over the next hour, drawn as a cone with a mark every 15 minutes. It is an estimate from radar motion, not an NWS forecast, and it never affects the threat tier or notifications.
 
 _Avoid_: "forecast track", "predicted path".
+
+## Closest approach
+
+The point on a storm track nearest a monitored location, given as a distance and a time. It inherits the storm track's limits: it is a straight-line estimate, and beyond about an hour it is rough.
+
+_Avoid_: "arrival time", "impact time", "ETA" in anything a viewer reads.

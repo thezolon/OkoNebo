@@ -98,14 +98,42 @@
         return { title: KIND_TITLE[kind], kind, lines };
     }
 
+    function durationText(minutes) {
+        if (!finite(minutes) || minutes < 1) return 'now';
+        const whole = Math.round(minutes);
+        if (whole < 60) return `${whole} min`;
+        const h = Math.floor(whole / 60);
+        const m = whole % 60;
+        return m ? `${h} h ${m} min` : `${h} h`;
+    }
+
+    /*
+     * Wording for a cell's closest pass to a monitored location, or null when
+     * there is none. `location` is operator-configured text: callers escape it.
+     * Past an hour the straight line is rough, and the text says so.
+     */
+    function describeApproach(approach) {
+        if (!approach || !finite(approach.miss_mi) || !finite(approach.eta_min)) return null;
+        const where = approach.miss_mi < 1 ? 'under 1 mi' : `about ${Math.round(approach.miss_mi)} mi`;
+        const when = approach.eta_min < 1 ? 'now' : `in about ${durationText(approach.eta_min)}`;
+        const low = approach.confidence === 'low';
+        return {
+            location: String(approach.location || 'your location'),
+            where,
+            when,
+            low,
+            caveat: low ? 'Rough: storms rarely hold a straight line this long.' : '',
+        };
+    }
+
     // Changes only when what is drawn changes; lets the map skip a rebuild.
     function signature(cells) {
         return (Array.isArray(cells) ? cells : [])
-            .map((c) => `${c.id}|${c.valid}|${c.kind}|${c.lat}|${c.lon}|${c.heading_deg}|${c.speed_kt}`)
+            .map((c) => `${c.id}|${c.valid}|${c.kind}|${c.lat}|${c.lon}|${c.heading_deg}|${c.speed_kt}|${c.approach ? `${c.approach.location}:${c.approach.miss_mi}:${c.approach.eta_min}` : ''}`)
             .join('\n');
     }
 
-    const OkoTracks = { destination, compass, buildTrack, describe, signature, TICK_MINUTES, HALF_ANGLE_DEG };
+    const OkoTracks = { destination, compass, buildTrack, describe, describeApproach, durationText, signature, TICK_MINUTES, HALF_ANGLE_DEG };
     root.OkoTracks = OkoTracks;
     if (typeof module !== 'undefined' && module.exports) module.exports = OkoTracks;
 })(globalThis);
