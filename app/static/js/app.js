@@ -531,16 +531,40 @@ function resetCollapsiblePanels() {
     setPanelLayoutStatus('Layout reset to defaults.', true);
 }
 
+// The dashboard's configured timezone (state.timezone, from /config), or the
+// browser's when none is set or the name is not a valid zone. Validated once per
+// value because every rendered timestamp goes through here.
+let _tzChecked = { raw: undefined, zone: undefined };
+function localeTimeOptions() {
+    if (_tzChecked.raw !== state.timezone) {
+        _tzChecked = { raw: state.timezone, zone: OkoAlerts.safeTimeZone(state.timezone) };
+    }
+    return _tzChecked.zone ? { timeZone: _tzChecked.zone } : {};
+}
+
 function formatTime(isoOrUnix) {
     if (!isoOrUnix) return '--';
     const d = typeof isoOrUnix === 'number' ? new Date(isoOrUnix * 1000) : new Date(isoOrUnix);
-    return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', ...localeTimeOptions() });
 }
 
 function formatHM(isoOrUnix) {
     if (!isoOrUnix) return '--:--';
     const d = typeof isoOrUnix === 'number' ? new Date(isoOrUnix * 1000) : new Date(isoOrUnix);
-    return d.toLocaleString([], { hour: '2-digit', minute: '2-digit' });
+    return d.toLocaleString([], { hour: '2-digit', minute: '2-digit', ...localeTimeOptions() });
+}
+
+function formatHMS(ms) {
+    return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', ...localeTimeOptions() });
+}
+
+// "4:30 PM" when the time is today in the dashboard's zone, else with the date.
+function formatUntil(isoOrUnix) {
+    if (!isoOrUnix) return '';
+    const d = typeof isoOrUnix === 'number' ? new Date(isoOrUnix * 1000) : new Date(isoOrUnix);
+    if (Number.isNaN(d.getTime())) return '';
+    const day = (x) => x.toLocaleDateString('en-CA', localeTimeOptions());
+    return day(d) === day(new Date()) ? formatHM(d.toISOString()) : formatTime(d.toISOString());
 }
 
 function parseTimestamp(value) {
@@ -653,18 +677,15 @@ function renderSourceAges() {
         .filter((value) => value != null)
         .sort((a, b) => b - a)[0] || null;
     const owmTs = cache.owm?.available === false ? null : cache.owm?.current?.dt || null;
-    const alertsTs = (cache.alerts || [])
-        .map((alert) => parseTimestamp(alert.effective || alert.sent || alert.expires))
-        .filter((value) => value != null)
-        .sort((a, b) => b - a)[0] || null;
-
     const nwsHealth = getNwsObsHealth(nwsTs);
     const nwsWarnMin = Math.max(5, Math.round(nwsHealth.questionableAfterMin));
     const nwsStaleMin = Math.max(nwsWarnMin + 1, Math.round(nwsHealth.severeAfterMin));
     setAgeBadge('nws-age', nwsTs, 5, nwsWarnMin, nwsStaleMin);
     setAgeBadge('pws-age', pwsTs, 5, 12);
     setAgeBadge('owm-age', owmTs, 20, 45);
-    setAgeBadge('alerts-age', alertsTs, 10, 25);
+    // Alerts are judged by when we last heard from the server, not by how old the
+    // newest alert is -- an hours-old warning is not a stale feed.
+    refreshAlertStatus(currentAlertSelection());
 }
 
 function pushTimelineEvent(type, title, detail, timestamp = Date.now()) {
@@ -825,7 +846,12 @@ function updateStormModeUi() {
     if (toggle) toggle.checked = state.stormMode;
     if (badge) {
         badge.classList.toggle('active', state.stormMode);
-        badge.textContent = state.stormMode ? '30s critical refresh active' : '30s critical refresh';
+        const suppressed = !state.stormMode && alertLane.stormOverride === 'off';
+        if (state.stormMode) {
+            badge.textContent = alertLane.stormAuto ? 'Storm Mode · auto — 30s critical refresh' : '30s critical refresh active';
+        } else {
+            badge.textContent = suppressed ? 'Auto Storm Mode off (until threat clears)' : '30s critical refresh';
+        }
     }
     if (refreshInterval) refreshInterval.disabled = state.stormMode;
 }
@@ -1720,6 +1746,7 @@ function restorePersistentState() {
     const persistent = getPersistentState();
     if (persistent.cache && persistent.cache.config) {
         cache.config = persistent.cache.config;
+        if (cache.config.timezone) state.timezone = cache.config.timezone;
     }
     if (persistent.cache && persistent.cache.current) {
         cache.current = persistent.cache.current;
@@ -1732,6 +1759,8 @@ function restorePersistentState() {
     }
     if (persistent.cache && persistent.cache.alerts) {
         cache.alerts = Array.isArray(persistent.cache.alerts) ? persistent.cache.alerts : [];
+        // Remembered, not confirmed: shown as stale until a fetch succeeds.
+        alertLane.restored = true;
     }
     if (persistent.cache && persistent.cache.firewatch) {
         cache.firewatch = Array.isArray(persistent.cache.firewatch) ? persistent.cache.firewatch : [];
@@ -2091,6 +2120,143 @@ async function fetchAPIDeduped(endpoint) {
     return promise;
 }
 
+// ============================================================================
+// Alert fast lane
+// ----------------------------------------------------------------------------
+// Alerts are the one feed that must not wait for the 5-minute full refresh. This
+// state belongs to the lane; loadAll/loadStormMode reach it through
+// fetchAlertData() + renderAlertSurfaces() so every path renders alerts alike.
+// ============================================================================
+const ALERT_FAST_LANE_MS = 30000;
+const BASE_DOCUMENT_TITLE = document.title;
+const alertLane = {
+    lastOkAt: null,       // epoch ms of the last successful /alerts fetch
+    asOf: null,           // unix seconds of the last real upstream fetch (server)
+    serverStale: false,
+    failures: 0,          // consecutive failed fetches
+    restored: false,      // alerts came from localStorage, not yet confirmed
+    threat: null,         // last /threat payload
+    pending: null,        // in-flight fetchAlertData() promise
+    timer: null,
+    lastJson: '',
+    takeoverSig: '',
+    staleBarText: '',
+    stormOverride: null,  // null | 'on' | 'off' -- the user's manual Storm Mode choice
+    stormAuto: false,
+};
+
+async function _fetchAlertData() {
+    const [alertsRes, threatRes] = await Promise.allSettled([
+        fetchAPIDeduped('/alerts'),
+        fetchAPIDeduped('/threat'),
+    ]);
+    if (alertsRes.status !== 'fulfilled' || !Array.isArray(alertsRes.value)) {
+        alertLane.failures += 1;
+        throw alertsRes.status === 'rejected' ? alertsRes.reason : new Error('/alerts returned an unexpected payload');
+    }
+    cache.alerts = alertsRes.value;
+    alertLane.failures = 0;
+    alertLane.lastOkAt = Date.now();
+    alertLane.restored = false;
+    const threat = threatRes.status === 'fulfilled' && threatRes.value && typeof threatRes.value === 'object'
+        ? threatRes.value : null;
+    alertLane.threat = threat;
+    alertLane.asOf = Number.isFinite(threat?.as_of) ? threat.as_of : null;
+    alertLane.serverStale = !!threat?.stale;
+    const json = JSON.stringify(cache.alerts);
+    if (json !== alertLane.lastJson) {
+        alertLane.lastJson = json;
+        persistRuntimeCache();
+    }
+}
+
+// One fetch at a time, shared by the fast lane, loadAll and loadStormMode, so a
+// failure is counted once however many callers are waiting on it.
+function fetchAlertData() {
+    if (!alertLane.pending) {
+        alertLane.pending = _fetchAlertData().finally(() => { alertLane.pending = null; });
+    }
+    return alertLane.pending;
+}
+
+function currentAlertFreshness() {
+    return OkoAlerts.alertFreshness({
+        asOf: alertLane.asOf,
+        serverStale: alertLane.serverStale,
+        lastOkAt: alertLane.lastOkAt,
+        consecutiveFailures: alertLane.failures,
+        restoredUnverified: alertLane.restored,
+        now: Date.now(),
+    });
+}
+
+// Highest of the server's tier and what the browser can see itself, test alert
+// excluded, so a lagging /threat can never lower the tier below the alerts on screen.
+function currentAlertTier() {
+    const fromServer = alertLane.threat && OkoAlerts.TIERS.includes(alertLane.threat.tier) ? alertLane.threat.tier : 'none';
+    const local = OkoAlerts.highestRealTier(currentAlertSelection('all').monitored, 'none');
+    return OkoAlerts.tierRank(local) > OkoAlerts.tierRank(fromServer) ? local : fromServer;
+}
+
+function syncAutoStormMode() {
+    const decision = OkoAlerts.stormModeDecision({
+        tier: currentAlertTier(),
+        userOverride: alertLane.stormOverride,
+        wasAuto: alertLane.stormAuto,
+    });
+    const wasOn = state.stormMode;
+    const changed = decision.on !== wasOn
+        || decision.auto !== alertLane.stormAuto
+        || decision.userOverride !== alertLane.stormOverride;
+    state.stormMode = decision.on;
+    alertLane.stormAuto = decision.auto;
+    alertLane.stormOverride = decision.userOverride;
+    if (!changed) return;
+    updateStormModeUi();
+    if (decision.on !== wasOn) {
+        // Only the cadence changes here; the heavy refresh runs on its own schedule.
+        configureAutoRefresh();
+        pushTimelineEvent('system', 'Storm mode', decision.on ? 'Turned on automatically by the current threat' : 'Turned off: threat has cleared');
+    }
+}
+
+// Every surface that shows alerts, derived from one selection. Cheap enough to
+// run every 30 seconds; leaves radar, forecast, hourly and the rest alone.
+function renderAlertSurfaces() {
+    renderAlertList();
+    updateAlertTicker(currentAlertSelection());
+    renderAlertPolygons();
+    syncAutoStormMode();
+}
+
+async function runAlertFastLaneTick() {
+    if (alertLane.pending) return;
+    try {
+        await fetchAlertData();
+    } catch (err) {
+        // Counted in fetchAlertData; the surfaces below show the stale state.
+    }
+    try {
+        renderAlertSurfaces();
+    } catch (err) {
+        console.error('Alert fast lane render failed', err);
+    }
+}
+
+function startAlertFastLane() {
+    if (alertLane.timer) return;
+    const schedule = () => {
+        alertLane.timer = setTimeout(async () => {
+            try {
+                await runAlertFastLaneTick();
+            } finally {
+                schedule();
+            }
+        }, OkoAlerts.jitteredDelay(ALERT_FAST_LANE_MS, REFRESH_JITTER_MAX_RATIO, undefined, 1500));
+    };
+    schedule();
+}
+
 async function renderHeader(forceFetch = false) {
     if (forceFetch || !cache.config) cache.config = await fetchAPIDeduped('/config');
     if (forceFetch || !cache.bootstrap) {
@@ -2308,19 +2474,124 @@ async function returnHomeView() {
     scheduleViewportOverlayRefresh(true);
 }
 
+function syncTopOffset() {
+    const stack = document.getElementById('top-stack');
+    if (!stack) return;
+    document.documentElement.style.setProperty('--top-offset', `${stack.offsetHeight}px`);
+}
+
+function renderTakeover(model) {
+    const el = document.getElementById('alert-takeover');
+    if (!el) return;
+    const sig = OkoAlerts.takeoverSignature(model, state.timezone || '');
+    if (sig === alertLane.takeoverSig) return;   // unchanged: do not touch, do not re-announce
+    alertLane.takeoverSig = sig;
+
+    if (!model) {
+        el.classList.add('hidden');
+        syncTopOffset();
+        return;
+    }
+    const a = model.primary;
+    const set = (id, text) => {
+        const node = document.getElementById(id);
+        if (node) {
+            node.textContent = text;
+            node.classList.toggle('hidden', !text);
+        }
+    };
+    el.className = `alert-takeover tier-${model.tier}${model.test ? ' is-test' : ''}`;
+    // Alert text is untrusted upstream content: textContent only, never innerHTML.
+    const event = String(a.event || a.headline || 'Alert');
+    set('takeover-flag', model.test ? 'TEST — NOT A REAL ALERT' : (model.tier === 'emergency' ? 'EMERGENCY' : ''));
+    set('takeover-event', model.test ? `TEST — ${event}` : event);
+    const until = formatUntil(a.expires || a.ends);
+    set('takeover-until', until ? `until ${until}` : '');
+    set('takeover-area', String(a.areas_affected || ''));
+    set('takeover-instruction', OkoAlerts.instructionSnippet(a.instruction, 200));
+    set('takeover-more', model.more.length
+        ? `+${model.more.length} more: ${model.more.map((m) => m.event || m.headline || 'Alert').join(' · ')}`
+        : '');
+    syncTopOffset();
+}
+
+function renderStaleBar(freshness) {
+    const bar = document.getElementById('alert-stale-bar');
+    if (!bar) return;
+    let text = '';
+    if (freshness.state === 'stale') {
+        const ref = alertLane.asOf != null && alertLane.lastOkAt != null ? Math.min(alertLane.asOf * 1000, alertLane.lastOkAt) : alertLane.lastOkAt;
+        const when = ref != null ? formatHM(Math.round(ref / 1000)) : 'never';
+        text = `ALERT DATA IS STALE — last updated ${when}. This screen may be missing new warnings.`;
+    }
+    if (text === alertLane.staleBarText) return;
+    alertLane.staleBarText = text;
+    bar.textContent = text;
+    bar.classList.toggle('hidden', !text);
+    syncTopOffset();
+}
+
+// Freshness badge, stale bar, empty-state wording and tab title: everything that
+// depends on how much the alert data can be trusted. Runs on every alert render
+// and on the 30 s age loop, so a dead fast lane still turns the screen loud.
+function refreshAlertStatus(selection) {
+    const fresh = currentAlertFreshness();
+    const cls = { fresh: 'fresh', aging: 'warn', stale: 'stale', unknown: 'offline' }[fresh.state];
+
+    const ref = alertLane.asOf != null ? alertLane.asOf * 1000 : alertLane.lastOkAt;
+    const age = document.getElementById('alerts-age');
+    if (age) {
+        age.className = `source-age-val ${cls}`;
+        age.textContent = ref != null ? formatAgeShort(ref) : '--';
+    }
+    const asof = document.getElementById('alerts-asof');
+    if (asof) {
+        asof.className = `alerts-asof ${fresh.state}`;
+        asof.textContent = ref != null ? `Alerts as of ${formatHMS(ref)}` : 'Alert status unknown';
+        asof.title = fresh.label;
+    }
+    renderStaleBar(fresh);
+
+    const container = document.getElementById('alerts-container');
+    if (container) {
+        container.classList.toggle('alerts-stale', fresh.state === 'stale');
+        const empty = container.querySelector('.no-alerts');
+        if (empty) {
+            const text = alertEmptyStateText();
+            if (empty.textContent !== text) empty.textContent = text;
+        }
+    }
+
+    const sel = selection || currentAlertSelection();
+    const takeover = OkoAlerts.takeoverModel(sel.monitored);
+    const banner = takeover ? takeover.primary : sel.banner;
+    const title = OkoAlerts.titleFor({
+        banner,
+        tier: takeover ? takeover.tier : (banner ? OkoAlerts.tierOf(banner) : 'none'),
+        count: sel.count,
+        stale: fresh.state === 'stale',
+        baseTitle: BASE_DOCUMENT_TITLE,
+    });
+    if (document.title !== title) document.title = title;
+}
+
 function updateAlertTicker(selection) {
     const ticker = document.getElementById('alert-ticker');
     const tickerLabel = document.getElementById('ticker-label');
-    const shell = document.querySelector('.app-shell');
-    if (!ticker || !shell || !tickerLabel) return;
+    if (!ticker || !tickerLabel) return;
 
-    const alerts = selection?.monitored || [];
-    if (!selection?.banner) {
+    // Warning and emergency alerts replace the scrolling marquee with a static
+    // block; watches and advisories keep the ticker.
+    const takeover = OkoAlerts.takeoverModel(selection?.monitored);
+    renderTakeover(takeover);
+    if (takeover || !selection?.banner) {
         ticker.classList.add('hidden');
-        shell.classList.remove('has-ticker');
+        syncTopOffset();
+        refreshAlertStatus(selection);
         return;
     }
 
+    const alerts = selection.monitored || [];
     // A synthetic alert must never borrow a real alert's styling or headline. When
     // anything real is active the banner speaks for that alert at full urgency and
     // the test is demoted to the scrolling list; only when the test is alone does
@@ -2338,7 +2609,8 @@ function updateAlertTicker(selection) {
             return `${prefix}${a.event || a.headline || 'Alert'}${expires}`;
         })
         .join(' | ');
-    shell.classList.add('has-ticker');
+    syncTopOffset();
+    refreshAlertStatus(selection);
 }
 
 function formatFirewatchAcres(acres) {
@@ -2490,6 +2762,11 @@ async function renderFireWatch(forceFetch = false) {
 // disagree. They previously had two independent writers: renderAlerts owned the
 // list, while updateAlertViewportCount rewrote the number alone on every map
 // pan. Moving the map therefore changed the badge and left the list untouched.
+function alertEmptyStateText() {
+    const fresh = currentAlertFreshness().state;
+    return fresh === 'stale' || fresh === 'unknown' ? 'Alert status unknown' : 'No active alerts';
+}
+
 function renderAlertList() {
     const container = document.getElementById('alerts-container');
     const badge = document.getElementById('alert-count');
@@ -2503,7 +2780,12 @@ function renderAlertList() {
 
     container.innerHTML = '';
     if (displayed.length === 0) {
-        container.innerHTML = '<div class="no-alerts">No active alerts</div>';
+        // Unknown is not the same as none: when the feed is stale, an empty list
+        // must not read as an all-clear.
+        const empty = document.createElement('div');
+        empty.className = 'no-alerts';
+        empty.textContent = alertEmptyStateText();
+        container.appendChild(empty);
         return displayed;
     }
 
@@ -2571,19 +2853,23 @@ function buildAlertCard(alert) {
 }
 
 async function renderAlerts(forceFetch = false) {
-    if (forceFetch || cache.alerts.length === 0) {
-        const payload = await fetchAPIDeduped('/alerts');
-        cache.alerts = Array.isArray(payload) ? payload : (cache.alerts || []);
+    let fetchError = null;
+    if (forceFetch || alertLane.lastOkAt == null) {
+        try {
+            await fetchAlertData();
+        } catch (err) {
+            fetchError = err;
+        }
     }
 
-    renderAlertList();
-
-    updateAlertTicker(currentAlertSelection());
-    renderAlertPolygons();
+    // Render even when the fetch failed: the old alerts must show up marked stale,
+    // not sit on screen looking current.
+    renderAlertSurfaces();
     renderFireOverlay(false).catch(() => {});
     renderStormIndex();
     renderSourceAges();
     renderTimeline();
+    if (fetchError) throw fetchError;
 }
 
 async function renderAstro(forceFetch = false) {
@@ -2775,10 +3061,9 @@ async function renderOwmDaily(forceFetch = false) {
     list.innerHTML = '';
 
     cache.owm.daily.forEach((d) => {
-        // TODO: use configured location timezone when available (issue #59)
         const dayName = new Date(d.dt * 1000).toLocaleDateString([], {
             weekday: 'short', month: 'short', day: 'numeric',
-            ...(state.timezone ? { timeZone: state.timezone } : {}),
+            ...localeTimeOptions(),
         });
         const icon = d.weather && d.weather[0] ? `https://openweathermap.org/img/wn/${d.weather[0].icon}.png` : '';
         const desc = d.weather && d.weather[0] ? d.weather[0].description : '';
@@ -4174,6 +4459,9 @@ function setupControls() {
     });
 
     document.getElementById('storm-mode-toggle').addEventListener('change', async (e) => {
+        // The user's word beats the automatic rule until the threat clears.
+        alertLane.stormOverride = OkoAlerts.stormModeUserToggle({ checked: e.target.checked, tier: currentAlertTier() });
+        alertLane.stormAuto = false;
         state.stormMode = e.target.checked;
         updateStormModeUi();
         configureAutoRefresh();
@@ -4491,10 +4779,23 @@ window.addEventListener('DOMContentLoaded', async () => {
     setInterval(() => {
         reportDebugSnapshot('heartbeat');
     }, 60000);
+    syncTopOffset();
+    if (typeof ResizeObserver !== 'undefined') {
+        const stack = document.getElementById('top-stack');
+        if (stack) new ResizeObserver(syncTopOffset).observe(stack);
+    }
+    startAlertFastLane();
     await loadAll(true);
 });
 
+// A tab that comes back to the foreground (or a network that comes back) must not
+// wait out the rest of a 30 s timer to learn about a warning.
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) runAlertFastLaneTick();
+});
+
 window.addEventListener('online', () => {
+    runAlertFastLaneTick();
     state.browserOffline = false;
     pushTimelineEvent('system', 'Network restored', 'Browser reports online');
     updateOfflineUI();
