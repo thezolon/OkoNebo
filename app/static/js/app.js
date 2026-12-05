@@ -394,7 +394,7 @@ function populateTimezoneSelect(elementId, selectedValue) {
     const options = zones.includes(preferred) ? zones : [preferred, ...zones];
 
     el.innerHTML = options
-        .map((zone) => `<option value="${zone}">${zone}</option>`)
+        .map((zone) => `<option value="${escapeHtml(zone)}">${escapeHtml(zone)}</option>`)
         .join('');
     el.value = options.includes(preferred) ? preferred : 'UTC';
 }
@@ -710,7 +710,7 @@ function buildTimelineEntries() {
         });
     }
 
-    getEffectiveAlerts().forEach((alert) => {
+    currentAlertSelection('all').monitored.forEach((alert) => {
         const monitored = Array.isArray(alert.monitored_locations) && alert.monitored_locations.length
             ? ` · ${alert.monitored_locations.join(', ')}`
             : '';
@@ -889,69 +889,9 @@ function escapeHtml(value) {
         .replace(/'/g, '&#39;');
 }
 
-function alertSevClass(sev) {
-    const s = (sev || '').toLowerCase();
-    if (s.includes('extreme')) return 'extreme';
-    if (s.includes('severe')) return 'severe';
-    if (s.includes('moderate')) return 'moderate';
-    if (s.includes('minor')) return 'minor';
-    return 'unknown';
-}
-
-function alertBannerTone(alert) {
-    const text = `${alert?.event || ''} ${alert?.headline || ''}`.toLowerCase();
-    if (text.includes('warning')) return 'warning';
-    if (text.includes('watch')) return 'watch';
-    if (text.includes('advisory')) return 'advisory';
-    if (text.includes('special weather statement') || text.includes('statement')) return 'statement';
-    if (text.includes('outlook')) return 'outlook';
-
-    const sev = alertSevClass(alert?.severity);
-    if (sev === 'extreme' || sev === 'severe') return 'warning';
-    if (sev === 'moderate') return 'watch';
-    if (sev === 'minor') return 'advisory';
-    return 'info';
-}
-
-function alertBannerLabel(alert, tone) {
-    const event = String(alert?.event || '').trim();
-    // The test alert carries a real event name ("Tornado Warning"). The card marks
-    // it with a pill, but the ticker is the loudest thing on screen and must never
-    // be mistakable for a live warning — on a wall display nobody sees the card.
-    if (alert?.synthetic) {
-        return event && event.length <= 26 ? `TEST — ${event.toUpperCase()}` : 'TEST ALERT';
-    }
-    if (event && event.length <= 32) return event.toUpperCase();
-    if (tone === 'warning') return 'ACTIVE WARNING';
-    if (tone === 'watch') return 'ACTIVE WATCH';
-    if (tone === 'advisory') return 'ACTIVE ADVISORY';
-    if (tone === 'statement') return 'STATEMENT';
-    if (tone === 'outlook') return 'OUTLOOK';
-    return 'ACTIVE INFO';
-}
-
-function alertBannerPriority(tone) {
-    if (tone === 'warning') return 6;
-    if (tone === 'watch') return 5;
-    if (tone === 'advisory') return 4;
-    if (tone === 'statement') return 3;
-    if (tone === 'outlook') return 2;
-    return 1;
-}
-
-function alertDisplaySubtype(alert) {
-    const text = `${alert?.event || ''} ${alert?.headline || ''}`.toLowerCase();
-    if (text.includes('tornado')) return 'tornado';
-    if (text.includes('flood')) return 'flood';
-    if (text.includes('thunderstorm')) return 'thunderstorm';
-    return 'other';
-}
-
-function passesAlertLayerFilters(alert) {
-    const subtype = alertDisplaySubtype(alert);
-    if (subtype === 'other') return true;
-    return !!state.alertLayerFilters[subtype];
-}
+function alertSevClass(sev) { return OkoAlerts.sevClass(sev); }
+function alertBannerTone(alert) { return OkoAlerts.bannerTone(alert); }
+function alertBannerLabel(alert, tone) { return OkoAlerts.bannerLabel(alert, tone); }
 
 function alertMapStyle(feature) {
     const tone = alertBannerTone(feature?.properties || {});
@@ -1038,7 +978,7 @@ function renderMonitoredLocationMarkers() {
             icon: getMonitoredLocationIcon(index),
             keyboard: true,
             title: label,
-        }).bindPopup(label).addTo(monitoredLocationsLayer);
+        }).bindPopup(escapeHtml(label)).addTo(monitoredLocationsLayer);
     });
 
     monitoredLocationsLayer.addTo(radarMap);
@@ -1080,30 +1020,38 @@ function getTestAlert() {
     };
 }
 
-function getEffectiveAlerts() {
-    const alerts = [...(cache.alerts || [])];
-    const testAlert = getTestAlert();
-    if (testAlert) alerts.unshift(testAlert);
-    return alerts;
+// Map-view test for an alert. Alerts without geometry cannot be placed, so they
+// are treated as in view (they are zone-based and cannot be hidden by panning).
+function _alertIntersectsViewport(alert, mapBounds) {
+    if (!alert || !mapBounds || !mapBounds.isValid()) return false;
+    if (!alert.geometry) return true;
+    try {
+        const bounds = L.geoJSON({ type: 'Feature', geometry: alert.geometry }).getBounds();
+        return bounds.isValid() && mapBounds.intersects(bounds);
+    } catch (err) {
+        return false;
+    }
 }
 
-function getDisplayAlerts() {
-    const baseAlerts = (runtime.viewportAlertsLoaded && Array.isArray(cache.alertsViewport))
-        ? [...cache.alertsViewport]
-        : [...(cache.alerts || [])];
-    const testAlert = getTestAlert();
-    if (testAlert) baseAlerts.unshift(testAlert);
-
-    if (!radarMap) return baseAlerts.filter(passesAlertLayerFilters);
-    const bounds = radarMap.getBounds();
-    const filteredBySubtype = baseAlerts.filter(passesAlertLayerFilters);
-    if (!bounds || !bounds.isValid()) return filteredBySubtype;
-    return filteredBySubtype.filter((alert) => _alertIntersectsViewport(alert, bounds));
+// The single answer to "which alerts count". The ticker, list, badge, polygons and
+// chart markers all read this, so they cannot disagree. See alerts-core.js.
+function currentAlertSelection(severity = state.alertFilter) {
+    const bounds = radarMap ? radarMap.getBounds() : null;
+    const haveBounds = !!(bounds && bounds.isValid());
+    return OkoAlerts.selectAlerts({
+        homeAlerts: cache.alerts || [],
+        viewportAlerts: cache.alertsViewport,
+        viewportLoaded: runtime.viewportAlertsLoaded,
+        testAlert: getTestAlert(),
+        filters: { layers: state.alertLayerFilters, severity },
+        inView: (alert) => (haveBounds ? _alertIntersectsViewport(alert, bounds) : true),
+    });
 }
 
 function getAlertById(alertId) {
-    return getDisplayAlerts().find((alert) => alert.id === alertId)
-        || getEffectiveAlerts().find((alert) => alert.id === alertId)
+    const sel = currentAlertSelection('all');
+    return sel.list.find((alert) => alert.id === alertId)
+        || sel.monitored.find((alert) => alert.id === alertId)
         || null;
 }
 
@@ -1204,21 +1152,6 @@ function _fireMarkerStyle(acres) {
         return { radius: 10, color: '#92400e', fillColor: '#f59e0b', fillOpacity: 0.86, weight: 1.8 };
     }
     return { radius: 8, color: '#7f1d1d', fillColor: '#f97316', fillOpacity: 0.84, weight: 1.7 };
-}
-
-function _alertIntersectsViewport(alert, mapBounds) {
-    if (!alert || !mapBounds || !mapBounds.isValid()) return false;
-    if (!alert.geometry) return true;
-    try {
-        const bounds = L.geoJSON({ type: 'Feature', geometry: alert.geometry }).getBounds();
-        return bounds.isValid() && mapBounds.intersects(bounds);
-    } catch (err) {
-        return false;
-    }
-}
-
-function _effectiveAlertsInViewport() {
-    return getDisplayAlerts();
 }
 
 async function refreshViewportAlerts(forceFetch = false) {
@@ -1337,19 +1270,13 @@ function renderAlertPolygons() {
     updateAlertLegendVisibility();
     if (!state.showAlertPolygons) return;
 
+    // Polygons obey the strict layer toggles (unlike the list, which keeps
+    // monitored Severe/Extreme alerts) and only draw what is in the map view.
     const mapBounds = radarMap.getBounds();
-    const inViewport = (geometry) => {
-        if (!geometry || !mapBounds || !mapBounds.isValid()) return false;
-        try {
-            const bounds = L.geoJSON({ type: 'Feature', geometry }).getBounds();
-            return bounds.isValid() && mapBounds.intersects(bounds);
-        } catch (err) {
-            return false;
-        }
-    };
-
-    const features = getDisplayAlerts()
-        .filter((alert) => alert && alert.geometry && inViewport(alert.geometry))
+    const features = currentAlertSelection('all').list
+        .filter((alert) => alert.geometry
+            && OkoAlerts.passesLayerFilters(alert, state.alertLayerFilters)
+            && _alertIntersectsViewport(alert, mapBounds))
         .map((alert) => ({
             type: 'Feature',
             geometry: alert.geometry,
@@ -1888,29 +1815,6 @@ function cleanupExpiredLocalStorage() {
 // Input validation and safe rendering
 // ============================================================================
 
-function validateResponse(data, schema) {
-    if (!schema) return data; // No schema = no validation
-    if (!data) return null;
-    
-    // Perform basic validation
-    for (const key of Object.keys(schema)) {
-        if (schema[key] && !data[key]) {
-            logMetric('validation_error', 1, { missing_field: key, schema });
-        }
-    }
-    return data;
-}
-
-function safeRender(renderFn, section = 'unknown') {
-    try {
-        return renderFn();
-    } catch (err) {
-        console.error(`Render error in ${section}:`, err);
-        logMetric('render_error', 1, { section, error: err.message });
-        showError(`Error rendering ${section}: ${err.message}`);
-    }
-}
-
 // ============================================================================
 // Runtime metrics and observability
 // ============================================================================
@@ -2404,13 +2308,14 @@ async function returnHomeView() {
     scheduleViewportOverlayRefresh(true);
 }
 
-function updateAlertTicker(alerts) {
+function updateAlertTicker(selection) {
     const ticker = document.getElementById('alert-ticker');
     const tickerLabel = document.getElementById('ticker-label');
     const shell = document.querySelector('.app-shell');
     if (!ticker || !shell || !tickerLabel) return;
 
-    if (!alerts || alerts.length === 0) {
+    const alerts = selection?.monitored || [];
+    if (!selection?.banner) {
         ticker.classList.add('hidden');
         shell.classList.remove('has-ticker');
         return;
@@ -2420,11 +2325,8 @@ function updateAlertTicker(alerts) {
     // anything real is active the banner speaks for that alert at full urgency and
     // the test is demoted to the scrolling list; only when the test is alone does
     // the banner take the neutral test tone.
+    const topAlert = { alert: selection.banner, tone: alertBannerTone(selection.banner) };
     const realAlerts = alerts.filter((a) => !a.synthetic);
-    const banner = realAlerts.length ? realAlerts : alerts;
-    const topAlert = banner
-        .map((alert) => ({ alert, tone: alertBannerTone(alert) }))
-        .sort((a, b) => alertBannerPriority(b.tone) - alertBannerPriority(a.tone))[0];
 
     const tone = realAlerts.length ? topAlert.tone : 'test';
     ticker.className = `alert-ticker ${tone}`;
@@ -2584,15 +2486,6 @@ async function renderFireWatch(forceFetch = false) {
 }
 
 
-// An alert counts as affecting you only when it is tied to a real monitored
-// location. Viewport sweeps come back tagged with pseudo-locations such as
-// "Viewport SW", which is how two Heat Advisories 300 miles away ended up
-// counted under a heading that reads "ACTIVE ALERTS" beside your own readings.
-function alertAffectsMonitoredLocation(alert) {
-    const locations = Array.isArray(alert?.monitored_locations) ? alert.monitored_locations : [];
-    return locations.some((name) => !String(name).toLowerCase().startsWith('viewport'));
-}
-
 // The list and its count are rendered together, from one array, so they cannot
 // disagree. They previously had two independent writers: renderAlerts owned the
 // list, while updateAlertViewportCount rewrote the number alone on every map
@@ -2602,13 +2495,10 @@ function renderAlertList() {
     const badge = document.getElementById('alert-count');
     if (!container) return [];
 
-    const displayed = _effectiveAlertsInViewport().filter((a) => {
-        if (state.alertFilter === 'all') return true;
-        return alertSevClass(a.severity) === state.alertFilter;
-    });
+    // selectAlerts already orders the list (monitored first, then in-view-only)
+    // and applies the severity dropdown, so the badge counts exactly the cards.
+    const displayed = currentAlertSelection().list;
 
-    // Count what is actually shown. The old badge was set before the severity
-    // filter ran, so it could exceed the number of cards even in one pass.
     if (badge) badge.textContent = displayed.length ? String(displayed.length) : '';
 
     container.innerHTML = '';
@@ -2617,12 +2507,7 @@ function renderAlertList() {
         return displayed;
     }
 
-    // Alerts affecting a monitored location lead; nearby ones follow, marked.
-    const ordered = [
-        ...displayed.filter(alertAffectsMonitoredLocation),
-        ...displayed.filter((a) => !alertAffectsMonitoredLocation(a)),
-    ];
-
+    const ordered = displayed;
     ordered.forEach((alert) => container.appendChild(buildAlertCard(alert)));
     return displayed;
 }
@@ -2676,7 +2561,7 @@ function buildAlertCard(alert) {
 
     // Nearby-but-not-yours alerts are labelled rather than hidden, so a count
     // of two can never again mean two things you cannot find.
-    if (!alertAffectsMonitoredLocation(alert)) {
+    if (alert.inViewOnly) {
         const marker = document.createElement('div');
         marker.className = 'alert-inview';
         marker.textContent = 'In map view only';
@@ -2693,7 +2578,7 @@ async function renderAlerts(forceFetch = false) {
 
     renderAlertList();
 
-    updateAlertTicker(getEffectiveAlerts());
+    updateAlertTicker(currentAlertSelection());
     renderAlertPolygons();
     renderFireOverlay(false).catch(() => {});
     renderStormIndex();
@@ -2789,7 +2674,7 @@ async function renderPws(forceFetch = false) {
         card.className = 'pws-card';
         card.innerHTML = `
             <div class="pws-card-head">
-                <div class="pws-name">${stationName}</div>
+                <div class="pws-name">${escapeHtml(stationName)}</div>
                 <div class="pws-time">${formatHM(s.obs_time_utc)}</div>
             </div>
             <div class="pws-grid">
@@ -3289,7 +3174,7 @@ async function renderHourlyChart(forceFetch = false) {
     const hasSurface = surface.some((v) => v != null);
     const series = state.chartSeries || DEFAULT_CHART_SERIES;
     const riskBands = series.dogrisk ? buildCanineRiskBands(rows) : [];
-    const impactMarkers = buildLocationImpactMarkers(rows.slice(0, CHART_TOTAL_HOURS), getEffectiveAlerts());
+    const impactMarkers = buildLocationImpactMarkers(rows.slice(0, CHART_TOTAL_HOURS), currentAlertSelection('all').monitored);
     const dayBoundaries = buildDayBoundaryMarkers(rows);
 
     // Compute fractional index for current time so the "Now" line falls between ticks
@@ -3465,51 +3350,6 @@ function buildIemArchiveTimes(frameCount = 24, stepMinutes = 5) {
         times.push(t.toISOString().replace('.000Z', 'Z'));
     }
     return times;
-}
-
-function getFrameListCache(key) {
-    try {
-        const cacheKey = `frames:${key}`;
-        const cached = window.localStorage.getItem(cacheKey);
-        if (!cached) return null;
-        
-        const { data, expires } = JSON.parse(cached);
-        FRAME_CACHE_KEYS.add(cacheKey);
-        
-        const now = Date.now();
-        const offlineGraceMs = state.offlineExtendedCacheTtlSec * 1000;
-        if (now < expires || ((state.isOffline || state.browserOffline) && now < expires + offlineGraceMs)) {
-            logMetric('cache_hits');
-            if (now >= expires) logMetric('offline_cache_extension');
-            return data;
-        }
-        
-        window.localStorage.removeItem(cacheKey);
-        FRAME_CACHE_KEYS.delete(cacheKey);
-    } catch (err) {
-        // Ignore cache errors
-    }
-    return null;
-}
-
-function setFrameListCache(key, frames, ttlMs) {
-    try {
-        const expires = Date.now() + ttlMs;
-        const cacheKey = `frames:${key}`;
-        window.localStorage.setItem(cacheKey, JSON.stringify({ data: frames, expires }));
-        FRAME_CACHE_KEYS.add(cacheKey);
-        
-        // Keep browser storage bounded over long-running sessions.
-        if (getFrameCacheSizeBytes() > FRAME_CACHE_MAX_BYTES) {
-            cleanupFrameCache();
-        }
-    } catch (err) {
-        // Ignore cache write errors (quota exceeded, private mode)
-        if (err.name === 'QuotaExceededError') {
-            logMetric('cache_quota_exceeded');
-            cleanupFrameCache();  // Force cleanup when quota exceeded
-        }
-    }
 }
 
 function setIemArchiveLayerTime(timeIso) {

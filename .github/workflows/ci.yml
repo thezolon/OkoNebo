@@ -80,6 +80,12 @@ jobs:
       - name: Unit tests
         run: python -m unittest discover -s tests -p "test_*.py" -v
 
+      - name: Frontend unit tests (node)
+        run: |
+          node --check app/static/js/app.js
+          node --check app/static/js/alerts-core.js
+          node --test tests/js/*.test.js
+
       - name: Bandit scan
         run: |
           pip install bandit
