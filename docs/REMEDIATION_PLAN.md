@@ -51,9 +51,9 @@ Promoted above everything else by decision #3's own logic: a blank panel **is** 
 | R.1 | Bound per-attempt cost (connect 3.05s / read 6s / write 6s / pool 3s) | Done — PR #105 |
 | R.2 | Stale-while-revalidate: serve the cached reading immediately, refresh off the request path | Done — PR #105 |
 | R.3 | Bound stale age (6× TTL, floor 15 min, hard cap 1 hour) so old weather is never presented as current | Done — PR #105 |
-| R.4 | **Parallel provider fan-out** replacing the sequential fallback chain — first good answer wins, blend when several return | **Partly done — `/api/current` uses hedged parallel requests (`PROVIDER_HEDGE_DELAY_SEC` 1.5 s, `PROVIDER_DEADLINE_SEC` 8 s); `/api/forecast` and `/api/hourly` remain sequential, and blending is not done** |
+| R.4 | **Parallel provider fan-out** replacing the sequential fallback chain — first good answer wins, blend when several return | **Partly done — `/api/current`, `/api/forecast` and `/api/hourly` all use hedged parallel requests (`PROVIDER_HEDGE_DELAY_SEC` 1.5 s, `PROVIDER_DEADLINE_SEC` 8 s) through one `_provider_candidates` builder; first good answer wins, blending several results is not done** |
 | R.5 | Per-provider circuit breaker: skip recently-failed sources so a down provider stops costing latency. Telemetry to drive it already exists (`_track_provider_outcome`, retry stats) | To do |
-| R.6 | Hard per-endpoint server deadline, comfortably inside the client abort | To do |
+| R.6 | Hard per-endpoint server deadline, comfortably inside the client abort | **Partly done — current, forecast and hourly share the 8 s `PROVIDER_DEADLINE_SEC` and return 502 on expiry; other endpoints have no such deadline** |
 | R.7 | Surface freshness honestly in the UI when a served-stale value is shown (the per-source age grid already exists for this) | To do |
 
 R.4 is the substantive delivery of what the UI already promises: **"Auto Blend" is the default source in the viewer today**, while the backend merely fails over one provider at a time. Sequential failover means more sources make the app *slower*; parallel aggregation means more sources make it *more reliable*.
