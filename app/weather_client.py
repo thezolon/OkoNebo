@@ -1776,12 +1776,32 @@ async def get_visualcrossing_forecast(lat: float, lon: float, api_key: str) -> l
 AVIATIONWEATHER_METAR_URL = "https://aviationweather.gov/api/data/metar"
 
 
-def _nearest_icao_station(lat: float, lon: float) -> str:
+def _metar_bbox(lat: float, lon: float) -> str:
     """
     Return a bounding-box query string for aviationweather.gov.
-    We use a ±1.5° box; the API returns the nearest station inside it.
+    We use a ±1.5° box. Values are rounded to 2 decimals because the API
+    rejects long unrounded coordinates with a 400.
     """
-    return f"{lat - 1.5},{lon - 1.5},{lat + 1.5},{lon + 1.5}"
+    return ",".join(f"{v:.2f}" for v in (lat - 1.5, lon - 1.5, lat + 1.5, lon + 1.5))
+
+
+def _nearest_metar_feature(features: list[Any], lat: float, lon: float) -> Any:
+    """Pick the GeoJSON feature closest to (lat, lon); first feature if none have a point."""
+    best: Any = None
+    best_dist = float("inf")
+    for feature in features:
+        geometry = feature.get("geometry") if isinstance(feature, dict) else None
+        coords = geometry.get("coordinates") if isinstance(geometry, dict) else None
+        if not isinstance(coords, (list, tuple)) or len(coords) < 2:
+            continue
+        try:
+            f_lon, f_lat = float(coords[0]), float(coords[1])
+        except (TypeError, ValueError):
+            continue
+        dist = _haversine_miles(lat, lon, f_lat, f_lon)
+        if dist < best_dist:
+            best, best_dist = feature, dist
+    return best if best is not None else features[0]
 
 
 def _normalize_metar(obs: dict) -> dict[str, Any]:
@@ -1858,7 +1878,7 @@ async def get_aviationweather_metar(lat: float, lon: float, user_agent: str = "w
     key = f"aviationweather-metar:{lat:.3f},{lon:.3f}"
 
     async def _producer() -> dict[str, Any]:
-        bbox = _nearest_icao_station(lat, lon)
+        bbox = _metar_bbox(lat, lon)
         async with httpx.AsyncClient(
             headers={"User-Agent": user_agent, "Accept": "application/geo+json"},
             timeout=15,
@@ -1880,7 +1900,7 @@ async def get_aviationweather_metar(lat: float, lon: float, user_agent: str = "w
         features = data.get("features", []) if isinstance(data.get("features", []), list) else []
         if not features:
             raise RuntimeError("No METAR stations found in bounding box")
-        return _normalize_metar(features[0])
+        return _normalize_metar(_nearest_metar_feature(features, lat, lon))
 
     return await _get_or_refresh_shared(key, cache_type="current_aviationweather", ttl=600, producer=_producer)
 
