@@ -77,7 +77,7 @@ HARNESS_SKIP_DOCKER=1 bash scripts/test_harness.sh
 CI runs mypy over `app/` and requires zero errors (config in `mypy.ini`):
 
 ```bash
-pip install mypy==2.4.1
+pip install mypy==2.4.1 types-PyYAML
 mypy app
 ```
 

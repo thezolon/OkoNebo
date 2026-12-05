@@ -82,7 +82,7 @@ jobs:
 
       - name: Type check (mypy)
         run: |
-          pip install mypy==2.4.1
+          pip install mypy==2.4.1 types-PyYAML
           mypy app
 
       - name: Frontend unit tests (node)
