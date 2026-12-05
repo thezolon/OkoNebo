@@ -82,9 +82,18 @@ html.admin-page body.admin-page {
 }
 
 /* ── Alert Ticker ────────────────────────────────────────────────────────── */
-.alert-ticker {
+/* Everything that must sit above the page lives in one fixed stack, so the
+   takeover, the ticker and the stale bar push the dashboard down together
+   (app.js publishes the stack's height as --top-offset) instead of covering it. */
+.top-stack {
     position: fixed;
     top: 0; left: 0; right: 0;
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+}
+.alert-ticker {
+    position: relative;
     height: var(--ticker-h);
     background: var(--sev-extreme);
     color: #fff;
@@ -138,10 +147,89 @@ html.admin-page body.admin-page {
     overflow: hidden;
     transition: margin-top 0.2s;
 }
-.app-shell.has-ticker {
-    height: calc(100vh - var(--ticker-h));
-    margin-top: var(--ticker-h);
+.app-shell {
+    height: calc(100vh - var(--top-offset, 0px));
+    margin-top: var(--top-offset, 0px);
 }
+
+/* -- Warning takeover: static, full width, readable across a room ---------- */
+.alert-takeover {
+    color: #fff;
+    padding: 10px 20px 12px;
+    background: #a8111b;               /* white on this is ~7:1 */
+    border-bottom: 4px solid #ffd0d0;
+}
+.alert-takeover .takeover-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 20px;
+}
+.takeover-event {
+    font-size: clamp(28px, 4.2vw, 64px);
+    font-weight: 800;
+    line-height: 1.1;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+}
+.takeover-until {
+    font-size: clamp(18px, 2.4vw, 34px);
+    font-weight: 700;
+}
+.takeover-flag {
+    font-size: clamp(14px, 1.6vw, 22px);
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    padding: 2px 10px;
+    background: #000;
+    color: #ffd400;                    /* ~14:1 on black */
+    border-radius: 3px;
+}
+.takeover-area {
+    font-size: clamp(16px, 2vw, 28px);
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.takeover-instruction {
+    font-size: clamp(15px, 1.8vw, 24px);
+    margin-top: 2px;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.takeover-more {
+    font-size: clamp(14px, 1.6vw, 22px);
+    font-weight: 700;
+    margin-top: 4px;
+}
+/* Emergency is visibly stronger: darker field, heavier type, a yellow rule. */
+.alert-takeover.tier-emergency {
+    background: #5c0009;
+    border-bottom: 10px solid #ffd400;
+}
+.alert-takeover.tier-emergency .takeover-event { font-size: clamp(34px, 5.4vw, 84px); font-weight: 900; }
+/* Test variant: flat slate and a dashed rule, so it can never pass for the real thing. */
+.alert-takeover.is-test {
+    background: #26303f;
+    border-bottom: 6px dashed #ffd400;
+}
+
+/* -- Stale alert data: loud, full width, directly under the banner --------- */
+.alert-stale-bar {
+    background: #ffb000;
+    color: #000;                       /* ~11:1 */
+    font-size: clamp(14px, 1.5vw, 20px);
+    font-weight: 800;
+    padding: 6px 20px;
+    border-bottom: 3px solid #000;
+}
+.alerts-asof { font-size: 10px; font-weight: 600; color: var(--t2); margin-left: 4px; }
+.alerts-asof.aging { color: var(--warn); }
+.alerts-asof.stale { color: #ffb3b3; font-weight: 800; }
+.alerts-container.alerts-stale { border: 1px dashed var(--warn); }
 
 /* ── Sidebar ─────────────────────────────────────────────────────────────── */
 .sidebar {
@@ -1365,8 +1453,8 @@ html.admin-page body.admin-page {
 
 /* ── 100dvh: fix mobile browser chrome clipping ───────────────────────────── */
 /* dvh = dynamic viewport height, excludes floating browser toolbar/nav bar  */
-.app-shell         { height: 100dvh; }
-.app-shell.has-ticker { height: calc(100dvh - var(--ticker-h)); }
+.app-shell         { height: calc(100dvh - var(--top-offset, 0px)); }
+
 
 /* ── 1200px — Narrow desktop / large tablet landscape ─────────────────────── */
 @media (max-width: 1200px) {
@@ -1726,7 +1814,7 @@ html.admin-page body.admin-page {
    worse than the motion it removes. Stop the marquee and show the text statically;
    keep the short colour transitions, which carry state rather than decoration. */
 @media (prefers-reduced-motion: reduce) {
-    .ticker-text {
+    .ticker-track span {
         animation: none;
         transform: none;
         white-space: normal;
@@ -1734,6 +1822,7 @@ html.admin-page body.admin-page {
         text-overflow: ellipsis;
     }
     .alert-ticker { align-items: center; }
+    .app-shell { transition: none; }
     *, *::before, *::after { scroll-behavior: auto !important; }
 }
 

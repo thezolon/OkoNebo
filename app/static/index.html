@@ -11,16 +11,29 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="OkoNebo">
-    <link rel="apple-touch-icon" sizes="192x192" href="/okonebo-icon-192.png">
+    <link rel="apple-touch-icon" sizes="192x192" href="/okonebo-icon-192.svg" type="image/svg+xml">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"
           integrity="sha384-c6Rcwz4e4CITMbu/NBmnNS8yN2sC3cUElMEMfP3vqqKFp7GOYaaBBCqmaWBjmkjb"
           crossorigin="anonymous" />
-    <link rel="stylesheet" href="css/style.css?v=13">
+    <link rel="stylesheet" href="css/style.css?v=14">
 </head>
 <body>
-    <div id="alert-ticker" class="alert-ticker hidden" role="alert" aria-live="assertive" aria-atomic="true">
-        <span id="ticker-label" class="ticker-label">ACTIVE ALERT</span>
-        <div class="ticker-track"><span id="ticker-text"></span></div>
+    <div id="top-stack" class="top-stack">
+        <div id="alert-takeover" class="alert-takeover hidden" role="alert" aria-live="assertive" aria-atomic="true">
+            <div class="takeover-head">
+                <span id="takeover-flag" class="takeover-flag hidden"></span>
+                <span id="takeover-event" class="takeover-event"></span>
+                <span id="takeover-until" class="takeover-until hidden"></span>
+            </div>
+            <div id="takeover-area" class="takeover-area hidden"></div>
+            <div id="takeover-instruction" class="takeover-instruction hidden"></div>
+            <div id="takeover-more" class="takeover-more hidden"></div>
+        </div>
+        <div id="alert-ticker" class="alert-ticker hidden" role="alert" aria-live="assertive" aria-atomic="true">
+            <span id="ticker-label" class="ticker-label">ACTIVE ALERT</span>
+            <div class="ticker-track"><span id="ticker-text"></span></div>
+        </div>
+        <div id="alert-stale-bar" class="alert-stale-bar hidden" role="alert"></div>
     </div>
 
     <div class="app-shell">
@@ -84,7 +97,7 @@
 
             <section class="panel-sec sidebar-alerts" id="alerts-section">
                 <div class="panel-sec-hdr">
-                    <h3>Active Alerts <span id="alert-count" class="badge"></span></h3>
+                    <h3>Active Alerts <span id="alert-count" class="badge"></span> <span id="alerts-asof" class="alerts-asof unknown">Alert status unknown</span></h3>
                     <select id="alert-filter" class="ctrl-sel-sm">
                         <option value="all">All</option>
                         <option value="extreme">Extreme</option>
@@ -99,7 +112,7 @@
                     <label><input id="alert-layer-thunderstorm" type="checkbox" checked> Thunderstorm</label>
                 </div>
                 <div id="alerts-container" class="alerts-container" aria-live="polite" aria-relevant="additions text">
-                    <div class="no-alerts">No active alerts</div>
+                    <div class="no-alerts">Alert status unknown</div>
                 </div>
             </section>
 
@@ -473,7 +486,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/3.9.1/chart.min.js"
             integrity="sha384-9MhbyIRcBVQiiC7FSd7T38oJNj2Zh+EfxS7/vjhBi4OOT78NlHSnzM31EZRWR1LZ"
             crossorigin="anonymous"></script>
-    <script src="js/alerts-core.js?v=1"></script>
-    <script src="js/app.js?v=17"></script>
+    <script src="js/alerts-core.js?v=2"></script>
+    <script src="js/app.js?v=18"></script>
 </body>
 </html>
