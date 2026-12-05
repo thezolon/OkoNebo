@@ -10,6 +10,16 @@ const PROVIDER_IDS = [
     'noaa_tides',
 ];
 
+function escapeHtml(value) {
+    const text = String(value ?? '');
+    return text
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 const AUTH_TOKEN_STORAGE_KEY = 'weatherapp.auth.token';
 let AUTH_TOKEN_MEMORY = '';
 let AUTH_MODE = { enabled: false, require_viewer_login: false };
@@ -109,7 +119,7 @@ function populateTimezoneSelect(elementId, selectedValue) {
     const options = zones.includes(preferred) ? zones : [preferred, ...zones];
 
     el.innerHTML = options
-        .map((zone) => `<option value="${zone}">${zone}</option>`)
+        .map((zone) => `<option value="${escapeHtml(zone)}">${escapeHtml(zone)}</option>`)
         .join('');
     el.value = options.includes(preferred) ? preferred : 'UTC';
 }
@@ -572,27 +582,27 @@ function renderTokenList(items) {
                     <div style="display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: center;">
                         <div>
                             <div style="font-weight: bold; color: #7dd3fc;">
-                                ${item.name || 'Agent Token'}
+                                ${escapeHtml(item.name || 'Agent Token')}
                                 <span style="font-size: 0.85em; margin-left: 8px; padding: 2px 6px; background: ${revoked === 'revoked' ? 'rgba(200,100,100,0.3)' : 'rgba(100,200,100,0.3)'}; border-radius: 3px;">${revoked.toUpperCase()}</span>
                             </div>
-                            <div style="font-size: 0.85em; color: #888; margin-top: 4px; font-family: monospace;">Created ${created}</div>
+                            <div style="font-size: 0.85em; color: #888; margin-top: 4px; font-family: monospace;">Created ${escapeHtml(created)}</div>
                         </div>
                         <button id="${expandId}" class="map-btn" type="button" style="min-width: 80px;">Expand</button>
-                        <button class="map-btn" data-token-id="${item.id}" type="button" ${item.revoked ? 'disabled' : ''}>Delete</button>
+                        <button class="map-btn" data-token-id="${escapeHtml(item.id)}" type="button" ${item.revoked ? 'disabled' : ''}>Delete</button>
                     </div>
                     <div id="${detailsId}" style="display: none; margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.1);">
                         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; font-size: 0.9em;">
                             <div>
                                 <div style="color: #888; margin-bottom: 4px;">Scopes</div>
-                                <div>${scopes}</div>
+                                <div>${escapeHtml(scopes)}</div>
                             </div>
                             <div>
                                 <div style="color: #888; margin-bottom: 4px;">Created</div>
-                                <div>${created}</div>
+                                <div>${escapeHtml(created)}</div>
                             </div>
                             <div>
                                 <div style="color: #888; margin-bottom: 4px;">Expires</div>
-                                <div>${exp}</div>
+                                <div>${escapeHtml(exp)}</div>
                             </div>
                         </div>
                         <div style="margin-top: 12px; padding: 8px; background: rgba(255,200,100,0.2); border-left: 3px solid #ffc864; border-radius: 3px; font-size: 0.85em; color: #ddd;">
