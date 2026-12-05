@@ -22,7 +22,7 @@ import os
 import re
 import secrets
 import time
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Literal
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, available_timezones
 
@@ -2282,45 +2282,72 @@ async def api_config():
     }
 
 
-async def _current_payload_for_location(lat: float, lon: float) -> dict[str, Any]:
+ProviderCapability = Literal["current", "forecast", "hourly"]
+
+# Provider preference order per capability. Meteomatics only serves current conditions.
+_CAPABILITY_PROVIDER_ORDER: dict[str, tuple[str, ...]] = {
+    "current": ("nws", "weatherapi", "tomorrow", "visualcrossing", "meteomatics"),
+    "forecast": ("nws", "weatherapi", "tomorrow", "visualcrossing"),
+    "hourly": ("nws", "weatherapi", "tomorrow", "visualcrossing"),
+}
+
+
+def _provider_candidates(
+    capability: ProviderCapability, lat: float, lon: float
+) -> list[tuple[str, Callable[[], Awaitable[Any]]]]:
+    """Ordered (provider_id, fetcher) pairs for *capability*, in preference order.
+
+    The single place that decides which providers are eligible: enabled in the
+    provider settings and, for keyed providers, holding a usable key. The result
+    feeds _fetch_hedged for every weather endpoint.
+    """
+    candidates: list[tuple[str, Callable[[], Awaitable[Any]]]] = []
+    for pid in _CAPABILITY_PROVIDER_ORDER[capability]:
+        if not PROVIDERS.get(pid, {}).get("enabled"):
+            continue
+        if pid == "nws":
+            nws_fetch = {"current": wc.get_current, "forecast": wc.get_forecast, "hourly": wc.get_hourly}[capability]
+            candidates.append((pid, lambda f=nws_fetch: f(lat, lon, USER_AGENT)))
+            continue
+        key = _provider_api_key(pid)
+        if not key:
+            continue
+        if pid == "meteomatics" and ":" not in key:
+            continue  # Meteomatics credentials are "user:password".
+        keyed_fetch = {
+            ("weatherapi", "current"): wc.get_weatherapi_current,
+            ("weatherapi", "forecast"): wc.get_weatherapi_forecast,
+            ("weatherapi", "hourly"): wc.get_weatherapi_hourly,
+            ("tomorrow", "current"): wc.get_tomorrow_current,
+            ("tomorrow", "forecast"): wc.get_tomorrow_forecast,
+            ("tomorrow", "hourly"): wc.get_tomorrow_hourly,
+            ("visualcrossing", "current"): wc.get_visualcrossing_current,
+            ("visualcrossing", "forecast"): wc.get_visualcrossing_forecast,
+            ("visualcrossing", "hourly"): wc.get_visualcrossing_hourly,
+            ("meteomatics", "current"): wc.get_meteomatics_current,
+        }[(pid, capability)]
+        candidates.append((pid, lambda f=keyed_fetch, k=key: f(lat, lon, k)))
+    return candidates
+
+
+async def _hedged_provider_payload(capability: ProviderCapability, lat: float, lon: float, label: str) -> Any:
+    """Hedged fetch for *capability*; 502 with per-provider errors if none answers in time."""
     attempted: list[str] = []
     provider_errors: dict[str, str] = {}
-
-    candidates: list[tuple[str, Callable[[], Awaitable[Any]]]] = []
-
-    if PROVIDERS.get("nws", {}).get("enabled"):
-        candidates.append(("nws", lambda: wc.get_current(lat, lon, USER_AGENT)))
-
-    if PROVIDERS.get("weatherapi", {}).get("enabled"):
-        weatherapi_key = _provider_api_key("weatherapi")
-        if weatherapi_key:
-            candidates.append(("weatherapi", lambda: wc.get_weatherapi_current(lat, lon, weatherapi_key)))
-
-    if PROVIDERS.get("tomorrow", {}).get("enabled"):
-        tomorrow_key = _provider_api_key("tomorrow")
-        if tomorrow_key:
-            candidates.append(("tomorrow", lambda: wc.get_tomorrow_current(lat, lon, tomorrow_key)))
-
-    if PROVIDERS.get("visualcrossing", {}).get("enabled"):
-        visualcrossing_key = _provider_api_key("visualcrossing")
-        if visualcrossing_key:
-            candidates.append(("visualcrossing", lambda: wc.get_visualcrossing_current(lat, lon, visualcrossing_key)))
-
-    if PROVIDERS.get("meteomatics", {}).get("enabled"):
-        meteomatics_key = _provider_api_key("meteomatics")
-        if meteomatics_key and ":" in meteomatics_key:
-            candidates.append(("meteomatics", lambda: wc.get_meteomatics_current(lat, lon, meteomatics_key)))
-
-    payload = await _fetch_hedged("current", candidates, attempted, provider_errors)
+    payload = await _fetch_hedged(capability, _provider_candidates(capability, lat, lon), attempted, provider_errors)
     if payload is not None:
         return payload
-
     details = {
-        "detail": "No enabled/working current-conditions provider",
+        "detail": f"No enabled/working {label} provider",
         "attempted": attempted,
         "errors": provider_errors,
     }
     raise HTTPException(status_code=502, detail=details)
+
+
+async def _current_payload_for_location(lat: float, lon: float) -> dict[str, Any]:
+    payload: dict[str, Any] = await _hedged_provider_payload("current", lat, lon, "current-conditions")
+    return payload
 
 
 @app.get(
@@ -2420,41 +2447,7 @@ async def api_current():
     tags=["Weather"],
 )
 async def api_forecast():
-    attempted: list[str] = []
-    provider_errors: dict[str, str] = {}
-
-    if PROVIDERS.get("nws", {}).get("enabled"):
-        payload = await _provider_attempt("forecast", "nws", lambda: wc.get_forecast(LAT, LON, USER_AGENT), attempted, provider_errors)
-        if payload is not None:
-            return payload
-
-    if PROVIDERS.get("weatherapi", {}).get("enabled"):
-        weatherapi_key = _provider_api_key("weatherapi")
-        if weatherapi_key:
-            payload = await _provider_attempt("forecast", "weatherapi", lambda: wc.get_weatherapi_forecast(LAT, LON, weatherapi_key), attempted, provider_errors)
-            if payload is not None:
-                return payload
-
-    if PROVIDERS.get("tomorrow", {}).get("enabled"):
-        tomorrow_key = _provider_api_key("tomorrow")
-        if tomorrow_key:
-            payload = await _provider_attempt("forecast", "tomorrow", lambda: wc.get_tomorrow_forecast(LAT, LON, tomorrow_key), attempted, provider_errors)
-            if payload is not None:
-                return payload
-
-    if PROVIDERS.get("visualcrossing", {}).get("enabled"):
-        visualcrossing_key = _provider_api_key("visualcrossing")
-        if visualcrossing_key:
-            payload = await _provider_attempt("forecast", "visualcrossing", lambda: wc.get_visualcrossing_forecast(LAT, LON, visualcrossing_key), attempted, provider_errors)
-            if payload is not None:
-                return payload
-
-    details = {
-        "detail": "No enabled/working forecast provider",
-        "attempted": attempted,
-        "errors": provider_errors,
-    }
-    raise HTTPException(status_code=502, detail=details)
+    return await _hedged_provider_payload("forecast", LAT, LON, "forecast")
 
 
 @app.get(
@@ -2538,41 +2531,7 @@ async def api_hourly_past(hours: int = Query(default=12, ge=1, le=24)):
     tags=["Weather"],
 )
 async def api_hourly():
-    attempted: list[str] = []
-    provider_errors: dict[str, str] = {}
-
-    if PROVIDERS.get("nws", {}).get("enabled"):
-        payload = await _provider_attempt("hourly", "nws", lambda: wc.get_hourly(LAT, LON, USER_AGENT), attempted, provider_errors)
-        if payload is not None:
-            return payload
-
-    if PROVIDERS.get("weatherapi", {}).get("enabled"):
-        weatherapi_key = _provider_api_key("weatherapi")
-        if weatherapi_key:
-            payload = await _provider_attempt("hourly", "weatherapi", lambda: wc.get_weatherapi_hourly(LAT, LON, weatherapi_key), attempted, provider_errors)
-            if payload is not None:
-                return payload
-
-    if PROVIDERS.get("tomorrow", {}).get("enabled"):
-        tomorrow_key = _provider_api_key("tomorrow")
-        if tomorrow_key:
-            payload = await _provider_attempt("hourly", "tomorrow", lambda: wc.get_tomorrow_hourly(LAT, LON, tomorrow_key), attempted, provider_errors)
-            if payload is not None:
-                return payload
-
-    if PROVIDERS.get("visualcrossing", {}).get("enabled"):
-        visualcrossing_key = _provider_api_key("visualcrossing")
-        if visualcrossing_key:
-            payload = await _provider_attempt("hourly", "visualcrossing", lambda: wc.get_visualcrossing_hourly(LAT, LON, visualcrossing_key), attempted, provider_errors)
-            if payload is not None:
-                return payload
-
-    details = {
-        "detail": "No enabled/working hourly provider",
-        "attempted": attempted,
-        "errors": provider_errors,
-    }
-    raise HTTPException(status_code=502, detail=details)
+    return await _hedged_provider_payload("hourly", LAT, LON, "hourly")
 
 
 @app.get(

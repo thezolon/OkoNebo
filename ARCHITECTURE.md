@@ -33,7 +33,7 @@ OkoNebo/
 │   └── checksums.sh       # Release checksum generator
 ├── tests/                 # unittest suite (run with `python -m unittest discover -s tests`)
 │   ├── test_provider_fallback.py        # Provider fallback + auth guard tests
-│   ├── test_provider_hedging.py         # Hedged /api/current provider requests
+│   ├── test_provider_hedging.py         # Hedged provider requests (current, forecast, hourly)
 │   ├── test_stale_while_revalidate.py   # Stale-served readings and their age bounds
 │   ├── test_cache_db.py                 # SQLite cache TTLs and storage
 │   ├── test_content_safety.py           # Untrusted-content screening
@@ -69,8 +69,7 @@ Each weather endpoint (current conditions, forecast, hourly) attempts providers 
 
 How the chain is walked differs by endpoint:
 
-- **`/api/current` is hedged.** The preferred provider starts alone; the next is started only if the ones already running have not answered within `PROVIDER_HEDGE_DELAY_SEC` (1.5 s). The whole chain is bounded by `PROVIDER_DEADLINE_SEC` (8 s), which sits inside the browser's 20 s abort. Hedging, rather than a full fan-out, keeps paid or quota-limited providers from being called on every healthy request.
-- **`/api/forecast` and `/api/hourly` are still sequential.** Each provider is tried in turn with no hedging and no overall deadline of the same kind.
+- **`/api/current`, `/api/forecast` and `/api/hourly` are hedged.** All three build their candidate list with `_provider_candidates` (provider order, enabled check, key check) and fetch through `_fetch_hedged`. The preferred provider starts alone; the next is started only if the ones already running have not answered within `PROVIDER_HEDGE_DELAY_SEC` (1.5 s) or the running ones have failed. The whole chain is bounded by `PROVIDER_DEADLINE_SEC` (8 s), which sits inside the browser's 20 s abort; on expiry, or if every provider fails, the endpoint returns 502 listing the providers attempted and their redacted errors. Losing in-flight requests are cancelled. Hedging, rather than a full fan-out, keeps paid or quota-limited providers from being called on every healthy request. The first good answer wins; results from several providers are not blended.
 
 ```
 /api/current   : nws → weatherapi → tomorrow → visualcrossing → meteomatics
