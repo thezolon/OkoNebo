@@ -51,7 +51,7 @@ Promoted above everything else by decision #3's own logic: a blank panel **is** 
 | R.1 | Bound per-attempt cost (connect 3.05s / read 6s / write 6s / pool 3s) | Done — PR #105 |
 | R.2 | Stale-while-revalidate: serve the cached reading immediately, refresh off the request path | Done — PR #105 |
 | R.3 | Bound stale age (6× TTL, floor 15 min, hard cap 1 hour) so old weather is never presented as current | Done — PR #105 |
-| R.4 | **Parallel provider fan-out** replacing the sequential fallback chain — first good answer wins, blend when several return | **To do — the main aggregation work** |
+| R.4 | **Parallel provider fan-out** replacing the sequential fallback chain — first good answer wins, blend when several return | **Partly done — `/api/current` uses hedged parallel requests (`PROVIDER_HEDGE_DELAY_SEC` 1.5 s, `PROVIDER_DEADLINE_SEC` 8 s); `/api/forecast` and `/api/hourly` remain sequential, and blending is not done** |
 | R.5 | Per-provider circuit breaker: skip recently-failed sources so a down provider stops costing latency. Telemetry to drive it already exists (`_track_provider_outcome`, retry stats) | To do |
 | R.6 | Hard per-endpoint server deadline, comfortably inside the client abort | To do |
 | R.7 | Surface freshness honestly in the UI when a served-stale value is shown (the per-source age grid already exists for this) | To do |
@@ -65,6 +65,7 @@ R.4 is the substantive delivery of what the UI already promises: **"Auto Blend" 
 ## Phase 0 — Unblock the merge pipeline
 
 **Status: complete.** The Dependabot backlog is cleared and zero PRs remain open.
+*Note (2026-12-05): a new Dependabot backlog of 8 open PRs has accumulated since this was written.*
 
 | # | Item | Outcome |
 |---|---|---|
@@ -129,7 +130,7 @@ The unreviewed half. This is a review phase; it produces findings, then a fix ba
 |---|---|---|
 | 2.1 | **Push subscribe/unsubscribe are unauthenticated.** `api_push_subscribe` (`main.py:1634`) does not take `request` and so cannot check identity; it is absent from `admin_only`, and `AUTH_REQUIRE_VIEWER_LOGIN` defaults to False. Only validation is `startswith("https://")`. Enables outbound amplification (the server POSTs to every stored endpoint on each severe alert), unbounded store growth, and — worst — **silent alert suppression**, since anyone knowing a real subscriber's endpoint can unsubscribe them. | P1 |
 | 2.2 | **Settings encryption key is not KDF-derived.** `secure_settings.py:22` is a single unsalted SHA-256 of the seed. The seed is a hand-set env var, so a human passphrase is the likely input, making the Fernet key offline-brute-forceable from the DB file — which holds provider API keys, password hashes and the VAPID private key. `_hash_password` in the same codebase does this correctly; the technique just was not applied here. Needs a migration path. | P1 |
-| 2.3 | **Anti-poisoning: absent.** Grep across `app/*.py` and `scripts/mcp_server.py` for injection screening, provenance or untrusted-content handling returns **zero hits**. Alert text, METAR, PWS station names and firewatch descriptions flow upstream → UI *and* → MCP tools verbatim. XSS is handled (`escapeHtml`); prompt injection is not. Violates the standing project requirement, and the MCP path makes it concrete. | P1 |
+| 2.3 | **Anti-poisoning: partial (updated 2026-12-05).** `app/content_safety.py` now exists, but it is used only by `scripts/mcp_server.py`; the web UI and the `/api` responses are not screened. Alert text, METAR, PWS station names and firewatch descriptions still reach the UI verbatim. XSS is handled (`escapeHtml`); prompt injection is only partly covered. Violates the standing project requirement, and the MCP path makes it concrete. | P1 |
 | 2.4 | Rate limiting defeated behind a reverse proxy — keys on `request.client.host` with no proxy-header handling anywhere. All clients share one bucket. | P2 |
 | 2.5 | `_RATE_LIMIT_BUCKETS` (`defaultdict(deque)`) never evicts keys; reading creates them. Slow unbounded growth. | P2 |
 | 2.6 | No response size limit on `resp.json()`; only connection limits are set. | P3 |

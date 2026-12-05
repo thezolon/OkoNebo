@@ -1,5 +1,8 @@
 services:
   okonebo:
+    # PID 1 here doesn't reap orphaned children (health-check curl/python,
+    # docker exec), so they piled up as zombies. tini (docker-init) reaps them.
+    init: true
     image: okonebo:latest
     build: .
     container_name: okonebo
