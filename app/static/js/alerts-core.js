@@ -71,6 +71,19 @@
         return 'other';
     }
 
+    // The hazard a warning polygon is drawn for. Decided from the event name
+    // alone: a Severe Thunderstorm Warning whose headline mentions a possible
+    // tornado is still a thunderstorm warning and must not be drawn as a tornado.
+    // Anything that is not a warning has no hazard colour and returns null.
+    function warningHazard(alert) {
+        if (bannerTone(alert) !== 'warning') return null;
+        const event = String(alert?.event || '').toLowerCase();
+        if (event.includes('tornado')) return 'tornado';
+        if (event.includes('thunderstorm')) return 'thunderstorm';
+        if (event.includes('flood')) return 'flood';
+        return 'other';
+    }
+
     // An alert counts as affecting you only when it is tied to a real monitored
     // location. Viewport sweeps come back tagged with pseudo-locations such as
     // "Viewport SW", which is how two Heat Advisories 300 miles away ended up
@@ -373,6 +386,7 @@
         bannerPriority,
         severityRank,
         displaySubtype,
+        warningHazard,
         affectsMonitoredLocation,
         monitoredLocationNames,
         passesLayerFilters,
