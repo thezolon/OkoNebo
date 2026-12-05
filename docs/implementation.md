@@ -223,7 +223,7 @@ For fresh installs with unset location/provider keys, data endpoints may legitim
 ## Verification Commands
 
 ```bash
-cd /bulk/OkoNebo
+cd OkoNebo
 python3 -m py_compile app/main.py app/weather_client.py
 node --check app/static/js/app.js
 bash scripts/test_harness.sh

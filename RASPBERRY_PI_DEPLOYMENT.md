@@ -101,7 +101,7 @@ Edit `config.yaml`:
 
 ```yaml
 alert_locations:
-  - coords: "35.5035,-96.6496"    # Your location (lat, lon)
+  - coords: "40.7128,-74.0060"    # Your location (lat, lon)
     name: "Home"                    # Display name
 
 owm_api_key: "sk-..."
