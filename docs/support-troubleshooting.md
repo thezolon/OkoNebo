@@ -44,7 +44,7 @@ python3 scripts/support_bundle.py --token YOUR_AGENT_TOKEN
 python3 scripts/support_bundle.py --output /tmp/my-bundle.json
 
 # Point at a non-localhost host:
-python3 scripts/support_bundle.py --base-url http://your-server-ip:8888
+python3 scripts/support_bundle.py --base-url http://<your-server-ip>:8888
 ```
 
 The script writes a timestamped JSON file to the current directory.
