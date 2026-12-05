@@ -101,6 +101,44 @@ Returns `{ "alerts": [...], "updated_at": ... }`. Each alert includes `id`, `eve
 
 ---
 
+### `GET /api/storm-tracks`
+
+Radar-tracked storm cells inside a map view. All four bounds are required: `min_lat`, `min_lon`, `max_lat`, `max_lon`.
+
+Source: the NEXRAD storm-attribute table, read through the Iowa Environmental Mesonet. Coverage is the United States. Cached 2 min. The list is reduced to significant cells (strong reflectivity, hail or rotation), one entry per storm even when several radars see it, most dangerous first, at most 60 per view.
+
+Returns:
+
+```json
+{
+  "available": true,
+  "cells": [
+    {
+      "id": "AAA-A1",
+      "radar": "AAA",
+      "lat": 40.5,
+      "lon": -90.5,
+      "heading_deg": 45.0,
+      "speed_kt": 30.0,
+      "speed_mph": 34.5,
+      "kind": "hail",
+      "max_dbz": 62.0,
+      "hail_probability": 70,
+      "hail_size_in": 1.25,
+      "tornado_signature": false,
+      "rotation_rank": 3,
+      "valid": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "checked_at": 1767225720,
+  "source": "NEXRAD storm attributes via IEM"
+}
+```
+
+- `heading_deg` is the direction the cell is moving toward. `kind` is `rotation`, `hail` or `storm`. `valid` is the radar scan time.
+- If the feed cannot be reached, the response is `available: false` with an empty `cells` list, not an error.
+- A track drawn from a cell is a straight-line estimate of current radar motion. It is not an NWS forecast and plays no part in the threat tier or notifications.
+
 ### `GET /api/threat`
 
 Current threat tier: the highest-tier alert affecting a monitored location. Alerts that are only in view on the map are not counted. Cached 1 min (shares the alerts cache).

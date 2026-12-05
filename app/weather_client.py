@@ -34,6 +34,7 @@ _UPSTREAM_CALL_STATS: dict[str, int] = {
     "aviationweather": 0,
     "noaa_tides": 0,
     "nifc_fire": 0,
+    "iem_storm_cells": 0,
     "pws_current": 0,
     "pws_history": 0,
 }
@@ -920,6 +921,28 @@ async def get_alerts_in_bbox(
     """Polygon alerts whose bounds overlap the box."""
     polygons = await get_alert_polygons(user_agent)
     return [a for a in polygons if alert_overlaps_bbox(a, min_lat, min_lon, max_lat, max_lon)]
+
+
+STORM_CELLS_URL = "https://mesonet.agron.iastate.edu/geojson/nexrad_attr.geojson"
+
+
+async def get_storm_cells_raw(user_agent: str) -> dict[str, Any]:
+    """The national NEXRAD storm-attribute table, cached for two minutes.
+
+    Radars publish a new volume scan every four to six minutes, so polling
+    faster than this only costs the upstream. Callers reduce it to a map view
+    with storm_tracks.cells_in_view; the raw table is untrusted input.
+    """
+    async def _producer() -> dict[str, Any]:
+        return await _http_get_with_retry(
+            url=STORM_CELLS_URL,
+            upstream_name="iem_storm_cells",
+            client_key="iem_storm_cells",
+            retries=2,
+            headers={"User-Agent": user_agent, "Accept": "application/json"},
+        )
+
+    return await _get_or_refresh_shared("storm-cells:us", cache_type="storm_cells_iem", ttl=120, producer=_producer)
 
 
 async def get_alerts(lat: float, lon: float, user_agent: str, *, fresh: bool = False) -> list[dict]:
