@@ -532,6 +532,8 @@ _ASTRO_CACHE_TTL_SECONDS = 21600
 
 # Webhook state: stored in secure_settings, fired on threat-level transitions
 _THREAT_STATE_STORE_KEY = "threat.monitor_state"
+# Alert data older than this is reported as stale: three missed 60-second polls.
+ALERTS_STALE_AFTER_SEC = 180
 _THREAT_WATCH_TASK: asyncio.Task | None = None
 _THREAT_WATCH_STOP: asyncio.Event | None = None
 _WEBHOOK_DELIVERY_STATS: dict[str, int] = {"sent": 0, "failed": 0}
@@ -2894,11 +2896,9 @@ async def api_alerts(
             )
             return viewport_alerts
 
-        alerts = await wc.get_alerts_multi(ALERT_LOCATIONS, USER_AGENT)
-        # Check for threat level transitions and fire webhooks
-        alert_list = alerts.get("alerts", []) if isinstance(alerts, dict) else alerts
-        await _check_threat_transition_and_fire_webhooks(alert_list)
-        return alerts
+        # Notifications are sent by the threat watch loop, not from here: a page
+        # load must never wait on webhook or push delivery.
+        return await wc.get_alerts_multi(ALERT_LOCATIONS, USER_AGENT)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=redact_text(str(exc))) from exc
 
@@ -2921,6 +2921,8 @@ async def api_threat():
         raise HTTPException(status_code=502, detail=redact_text(str(exc))) from exc
     assessment = threat.assess(alerts if isinstance(alerts, list) else [])
     top = assessment.top_alert
+    now = time.time()
+    fetched_at = wc.get_alerts_fetched_at()
     return {
         "tier": assessment.tier,
         "level": assessment.level,
@@ -2937,8 +2939,11 @@ async def api_threat():
             if top
             else None
         ),
-        # The cache does not expose when the alerts were fetched; this is the read time.
-        "as_of": int(time.time()),
+        # When the alert data last came from upstream. None means nothing has been
+        # fetched since this process started, which a viewer must not read as "clear".
+        "as_of": int(fetched_at) if fetched_at is not None else None,
+        "stale": fetched_at is None or (now - fetched_at) > ALERTS_STALE_AFTER_SEC,
+        "checked_at": int(now),
     }
 
 

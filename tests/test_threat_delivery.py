@@ -120,7 +120,8 @@ class ThreatRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["level"], "active")
         self.assertEqual(body["count"], 1)
         self.assertEqual(body["top_alert"]["id"], "t1")
-        self.assertIsInstance(body["as_of"], int)
+        self.assertIn("as_of", body)
+        self.assertIsInstance(body["checked_at"], int)
 
     async def test_route_empty(self):
         with patch("app.main.wc.get_alerts_multi", new=AsyncMock(return_value=[])):
@@ -133,3 +134,28 @@ class ThreatRouteTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ThreatEndpointFreshnessTests(unittest.IsolatedAsyncioTestCase):
+    async def test_never_fetched_is_reported_stale_not_clear(self):
+        with (
+            patch("app.main.wc.get_alerts_multi", new=AsyncMock(return_value=[])),
+            patch("app.main.wc.get_alerts_fetched_at", return_value=None),
+        ):
+            body = await main.api_threat()
+        self.assertEqual(body["tier"], "none")
+        self.assertIsNone(body["as_of"])
+        self.assertTrue(body["stale"])
+
+    async def test_recent_fetch_is_fresh_and_old_fetch_is_stale(self):
+        import time as _time
+
+        now = _time.time()
+        with patch("app.main.wc.get_alerts_multi", new=AsyncMock(return_value=[])):
+            with patch("app.main.wc.get_alerts_fetched_at", return_value=now - 30):
+                fresh = await main.api_threat()
+            with patch("app.main.wc.get_alerts_fetched_at", return_value=now - 600):
+                old = await main.api_threat()
+        self.assertFalse(fresh["stale"])
+        self.assertTrue(old["stale"])
+        self.assertEqual(old["as_of"], int(now - 600))

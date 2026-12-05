@@ -112,6 +112,16 @@ def record_upstream_call(name: str) -> None:
     _bump_upstream_call(name)
 
 
+# Wall-clock time of the last successful upstream fetch of monitored-location
+# alerts. Cached and stale-while-revalidate reads do not move it, so it is the
+# honest answer to "how old is the alert picture".
+_ALERTS_FETCHED_AT: float | None = None
+
+
+def get_alerts_fetched_at() -> float | None:
+    return _ALERTS_FETCHED_AT
+
+
 def get_upstream_call_stats() -> dict[str, Any]:
     counts = dict(_UPSTREAM_CALL_STATS)
     return {
@@ -857,6 +867,8 @@ async def get_alerts_multi(locations: list[dict], user_agent: str) -> list[dict]
             reverse=True,
         )
         _cache.set_threat_level(result)
+        global _ALERTS_FETCHED_AT
+        _ALERTS_FETCHED_AT = time.time()
         return result
 
     return await _get_or_refresh_shared(cache_key, cache_type="alerts_nws", ttl=60, producer=_producer)

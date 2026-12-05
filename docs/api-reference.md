@@ -120,11 +120,13 @@ Returns:
     "headline": "Severe Thunderstorm Warning issued for Example County",
     "expires": "2026-01-01T05:00:00-06:00"
   },
-  "as_of": 1712345678
+  "as_of": 1712345678,
+  "stale": false,
+  "checked_at": 1712345700
 }
 ```
 
-`tier` is one of `none`, `advisory`, `watch`, `warning`, `emergency`. `level` is the legacy `default` / `approaching` / `active`. `top_alert` is `null` when nothing is in effect; its text fields come from the upstream feed and should be treated as plain text. `as_of` is the time the response was built, in Unix seconds. Returns `502` if alerts cannot be fetched. Requires the `weather.read` scope.
+`tier` is one of `none`, `advisory`, `watch`, `warning`, `emergency`. `level` is the legacy `default` / `approaching` / `active`. `top_alert` is `null` when nothing is in effect; its text fields come from the upstream feed and should be treated as plain text. `as_of` is when the alert data last came from the upstream feed, in Unix seconds, or `null` if nothing has been fetched since the server started. `stale` is `true` when `as_of` is `null` or more than 3 minutes old: treat a stale `none` as unknown, not as all clear. `checked_at` is when the response was built. Returns `502` if alerts cannot be fetched. Requires the `weather.read` scope.
 
 ---
 
