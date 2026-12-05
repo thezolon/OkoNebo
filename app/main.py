@@ -1696,8 +1696,10 @@ def _threat_event_payloads(event: threat.ThreatEvent) -> tuple[dict[str, Any], d
     for key in ("alerts", "alert"):
         node = payload.get(key)
         for summary in node if isinstance(node, list) else [node]:
-            if isinstance(summary, dict) and isinstance(summary.get("event"), str):
-                summary["event"] = strip_invisible(summary["event"])
+            if isinstance(summary, dict):
+                for field, value in summary.items():
+                    if isinstance(value, str):
+                        summary[field] = strip_invisible(value)
     if push_payload is not None:
         push_payload["title"] = strip_invisible(str(push_payload["title"]))
         push_payload["body"] = strip_invisible(str(push_payload["body"]))
