@@ -150,6 +150,7 @@ let stormTracksSignature = '';
 let stormTracksTimer = null;
 let pendingStormPopupId = null;
 let alertLegendControl = null;
+let stormLegendControl = null;
 let monitoredLocationsLayer = null;
 let radarAnimating = false;
 let radarDirection = 1;
@@ -1069,6 +1070,56 @@ function clearStormTracks() {
     stormTracksSignature = '';
 }
 
+// Legend for the Tracks overlay: shown only while it is on, and says how many
+// weaker cells the current zoom leaves out.
+function updateStormLegend(hiddenCount = 0) {
+    if (!radarMap) return;
+    if (!state.showStormTracks) {
+        if (stormLegendControl && stormLegendControl._container) stormLegendControl._container.style.display = 'none';
+        return;
+    }
+    if (!stormLegendControl) {
+        stormLegendControl = L.control({ position: 'bottomleft' });
+        stormLegendControl.onAdd = () => {
+            const div = L.DomUtil.create('div', 'alert-map-legend storm-map-legend');
+            const mobileDefaultCollapsed = typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches;
+            if (mobileDefaultCollapsed) div.classList.add('collapsed');
+            const row = (kind, label) => `<div class="alert-map-legend-row"><span class="legend-swatch storm-${kind}"></span><span>${escapeHtml(label)}</span></div>`;
+            div.innerHTML = `
+                <button type="button" class="alert-map-legend-toggle" aria-expanded="${mobileDefaultCollapsed ? 'false' : 'true'}">
+                    <span class="alert-map-legend-title">Storm Tracks</span>
+                    <span class="alert-map-legend-chevron" aria-hidden="true">▾</span>
+                </button>
+                <div class="alert-map-legend-body">
+                    ${row('rotation', 'Rotating storm')}
+                    ${row('hail', 'Hail core')}
+                    ${row('storm', 'Storm cell')}
+                    <div class="storm-map-legend-note">Cone = next hour at current motion, marks every 15 min</div>
+                    <div class="storm-map-legend-note storm-map-legend-hidden" hidden></div>
+                </div>
+            `;
+            const toggleBtn = div.querySelector('.alert-map-legend-toggle');
+            toggleBtn.addEventListener('click', () => {
+                const collapsed = div.classList.toggle('collapsed');
+                toggleBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+            });
+            L.DomEvent.disableClickPropagation(div);
+            L.DomEvent.disableScrollPropagation(div);
+            return div;
+        };
+        stormLegendControl.addTo(radarMap);
+    }
+    const container = stormLegendControl._container;
+    if (!container) return;
+    container.style.display = '';
+    const note = container.querySelector('.storm-map-legend-hidden');
+    if (note) {
+        const text = OkoTracks.hiddenNote(hiddenCount);
+        note.textContent = text;
+        note.hidden = !text;
+    }
+}
+
 function openStormPopup(cellId) {
     if (!stormTracksLayer || !cellId) return false;
     let opened = false;
@@ -1139,6 +1190,7 @@ function setStormTracksEnabled(enabled) {
     stormTracksTimer = null;
     if (!state.showStormTracks) {
         clearStormTracks();
+        updateStormLegend(0);
         renderApproachingStorms();
         return;
     }
@@ -1171,9 +1223,13 @@ function renderStormTracks() {
     if (!radarMap) return;
     if (!state.showStormTracks) {
         clearStormTracks();
+        updateStormLegend(0);
         return;
     }
-    const cells = Array.isArray(cache.stormCells) ? cache.stormCells : [];
+    // Thin ordinary cells at wide zoom, before the signature, so crossing the
+    // threshold changes it and forces a redraw.
+    const { visible: cells, hiddenCount } = OkoTracks.visibleCells(cache.stormCells, radarMap.getZoom());
+    updateStormLegend(hiddenCount);
     const signature = OkoTracks.signature(cells);
     // Same guard as the alert polygons: a rebuild closes any open popup, and
     // this runs on every map move.
@@ -3784,6 +3840,10 @@ async function initRadar() {
             });
             scheduleViewportOverlayRefresh(true);
         });
+        // Redraw tracks right away on zoom: the thinning depends on the zoom
+        // level, and the debounced refresh above can be skipped by an earlier
+        // step failing. Cheap, since an unchanged signature returns early.
+        radarMap.on('zoomend', () => renderStormTracks());
         radarMap.__viewportOverlayBound = true;
     }
     await refreshRadar(true);

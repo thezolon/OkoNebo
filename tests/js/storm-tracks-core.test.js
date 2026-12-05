@@ -131,3 +131,63 @@ test('signature: stable for the same cells, changes when one moves', () => {
     assert.notStrictEqual(OkoTracks.signature(a), OkoTracks.signature([cell({ lat: 40.1 }), a[1]]));
     assert.strictEqual(OkoTracks.signature(null), '');
 });
+
+test('visibleCells: rotation and hail are drawn at every zoom', () => {
+    const cells = [cell({ id: 'r', kind: 'rotation' }), cell({ id: 'h', kind: 'hail' })];
+    [0, 3, 7, 8, 12].forEach((z) => {
+        const out = OkoTracks.visibleCells(cells, z);
+        assert.deepStrictEqual(out.visible.map((c) => c.id), ['r', 'h']);
+        assert.strictEqual(out.hiddenCount, 0);
+    });
+});
+
+test('visibleCells: a storm heading for a monitored location is always drawn', () => {
+    const cells = [cell({ id: 'a', approach: { location: 'Home', miss_mi: 2, eta_min: 20 } }), cell({ id: 'b' })];
+    const out = OkoTracks.visibleCells(cells, 5);
+    assert.deepStrictEqual(out.visible.map((c) => c.id), ['a']);
+    assert.strictEqual(out.hiddenCount, 1);
+});
+
+test('visibleCells: ordinary storms hidden below the threshold, drawn at it', () => {
+    const cells = [cell({ id: 'a' }), cell({ id: 'b' })];
+    assert.strictEqual(OkoTracks.ORDINARY_CELL_MIN_ZOOM, 8);
+    const below = OkoTracks.visibleCells(cells, 7);
+    assert.strictEqual(below.visible.length, 0);
+    assert.strictEqual(below.hiddenCount, 2);
+    assert.strictEqual(OkoTracks.visibleCells(cells, 7.9).hiddenCount, 2);
+    const at = OkoTracks.visibleCells(cells, 8);
+    assert.strictEqual(at.visible.length, 2);
+    assert.strictEqual(at.hiddenCount, 0);
+});
+
+test('visibleCells: unknown zoom draws everything', () => {
+    const cells = [cell({ id: 'a' }), cell({ id: 'b' })];
+    [undefined, null, NaN, 'x'].forEach((z) => {
+        const out = OkoTracks.visibleCells(cells, z);
+        assert.strictEqual(out.visible.length, 2);
+        assert.strictEqual(out.hiddenCount, 0);
+    });
+});
+
+test('visibleCells: bad input and missing kind', () => {
+    assert.deepStrictEqual(OkoTracks.visibleCells(null, 5), { visible: [], hiddenCount: 0 });
+    assert.deepStrictEqual(OkoTracks.visibleCells('nope', 5), { visible: [], hiddenCount: 0 });
+    assert.deepStrictEqual(OkoTracks.visibleCells({}, 5), { visible: [], hiddenCount: 0 });
+    const out = OkoTracks.visibleCells([null, cell({ id: 'k', kind: undefined }), cell({ id: 'r', kind: 'rotation' })], 5);
+    assert.deepStrictEqual(out.visible.map((c) => c.id), ['r']);
+    assert.strictEqual(out.hiddenCount, 1);
+});
+
+test('visibleCells: filtering changes the signature so crossing the threshold redraws', () => {
+    const cells = [cell({ id: 'a' }), cell({ id: 'r', kind: 'rotation' })];
+    const low = OkoTracks.signature(OkoTracks.visibleCells(cells, 6).visible);
+    const high = OkoTracks.signature(OkoTracks.visibleCells(cells, 9).visible);
+    assert.notStrictEqual(low, high);
+});
+
+test('hiddenNote: wording and empty cases', () => {
+    assert.strictEqual(OkoTracks.hiddenNote(0), '');
+    assert.strictEqual(OkoTracks.hiddenNote(undefined), '');
+    assert.strictEqual(OkoTracks.hiddenNote(1), '1 weaker cell hidden. Zoom in to see it.');
+    assert.strictEqual(OkoTracks.hiddenNote(12), '12 weaker cells hidden. Zoom in to see them.');
+});

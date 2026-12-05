@@ -133,7 +133,28 @@
             .join('\n');
     }
 
-    const OkoTracks = { destination, compass, buildTrack, describe, describeApproach, durationText, signature, TICK_MINUTES, HALF_ANGLE_DEG };
+    // Below this Leaflet zoom, ordinary storm cells are left off the map.
+    const ORDINARY_CELL_MIN_ZOOM = 8;
+
+    /*
+     * Which cells to draw at a zoom. Rotating and hail cells, and any cell
+     * heading for a monitored location, are always drawn; ordinary storm cells
+     * only from ORDINARY_CELL_MIN_ZOOM. An unknown zoom draws everything.
+     * `hiddenCount` lets the legend say what was left out.
+     */
+    function visibleCells(cells, zoom) {
+        const list = Array.isArray(cells) ? cells.filter((c) => !!c && typeof c === 'object') : [];
+        if (!finite(zoom) || zoom >= ORDINARY_CELL_MIN_ZOOM) return { visible: list, hiddenCount: 0 };
+        const visible = list.filter((c) => c.kind === 'rotation' || c.kind === 'hail' || !!c.approach);
+        return { visible, hiddenCount: list.length - visible.length };
+    }
+
+    function hiddenNote(hiddenCount) {
+        if (!finite(hiddenCount) || hiddenCount < 1) return '';
+        return `${hiddenCount} weaker ${hiddenCount === 1 ? 'cell' : 'cells'} hidden. Zoom in to see ${hiddenCount === 1 ? 'it' : 'them'}.`;
+    }
+
+    const OkoTracks = { destination, compass, buildTrack, describe, describeApproach, durationText, signature, visibleCells, hiddenNote, ORDINARY_CELL_MIN_ZOOM, TICK_MINUTES, HALF_ANGLE_DEG };
     root.OkoTracks = OkoTracks;
     if (typeof module !== 'undefined' && module.exports) module.exports = OkoTracks;
 })(globalThis);
