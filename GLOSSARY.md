@@ -41,3 +41,15 @@ _Avoid_: "threat level" or "threat score" for the storm index.
 A viewer switch that makes the dashboard refresh its critical data much more often during dangerous weather.
 
 _Avoid_: "alert mode"; do not confuse with the threat tier, which the server computes on its own.
+
+## Storm cell
+
+A single thunderstorm as identified and followed by a weather radar, with a position, a motion and hazard indicators such as hail or rotation. A storm cell is a radar observation, not an alert.
+
+_Avoid_: "storm" on its own, which also appears in storm index and Storm Mode.
+
+## Storm track
+
+A straight-line projection of where a storm cell's current motion takes it over the next hour, drawn as a cone with a mark every 15 minutes. It is an estimate from radar motion, not an NWS forecast, and it never affects the threat tier or notifications.
+
+_Avoid_: "forecast track", "predicted path".

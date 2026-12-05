@@ -19,6 +19,7 @@ const state = {
     currentSourceIndex: 0,
     showAlertPolygons: true,
     showFireOverlay: true,
+    showStormTracks: false,
     showTestAlert: false,
     isOffline: false,
     browserOffline: typeof navigator !== 'undefined' ? !navigator.onLine : false,
@@ -57,6 +58,7 @@ const cache = {
     stormIndex: null,
     alerts: [],
     alertsViewport: [],
+    stormCells: [],
     firewatch: [],
     firewatchViewport: [],
     owm: null,
@@ -142,6 +144,9 @@ let alertPolygonsLayer = null;
 let alertPolygonCasingLayer = null;
 let alertPolygonSignature = '';
 let fireIncidentsLayer = null;
+let stormTracksLayer = null;
+let stormTracksSignature = '';
+let stormTracksTimer = null;
 let alertLegendControl = null;
 let monitoredLocationsLayer = null;
 let radarAnimating = false;
@@ -1026,7 +1031,143 @@ function scheduleViewportOverlayRefresh(forceFetch = false) {
         renderFireOverlay(forceFetch).catch(() => {
             // Keep map responsive even if fire overlay fetch fails.
         });
+        refreshStormTracks(forceFetch).catch(() => {
+            // An optional overlay must never disturb the rest of the map.
+        });
     }, 180);
+}
+
+// ---------------------------------------------------------------------------
+// Storm tracks: radar-tracked cells with a cone showing where current motion
+// takes them over the next hour. Off by default; the choice is remembered.
+// ---------------------------------------------------------------------------
+const STORM_TRACKS_STORAGE_KEY = 'okonebo.showStormTracks';
+const STORM_TRACKS_REFRESH_MS = 120000;
+const STORM_TRACK_COLORS = { rotation: '#c026d3', hail: '#1d4ed8', storm: '#166534' };
+
+function loadStormTracksPreference() {
+    try {
+        return window.localStorage.getItem(STORM_TRACKS_STORAGE_KEY) === '1';
+    } catch (err) {
+        return false;
+    }
+}
+
+function saveStormTracksPreference(enabled) {
+    try {
+        window.localStorage.setItem(STORM_TRACKS_STORAGE_KEY, enabled ? '1' : '0');
+    } catch (err) {
+        // Storage can be unavailable (private mode); the toggle still works for this visit.
+    }
+}
+
+function clearStormTracks() {
+    if (stormTracksLayer && radarMap) radarMap.removeLayer(stormTracksLayer);
+    stormTracksLayer = null;
+    stormTracksSignature = '';
+}
+
+function setStormTracksEnabled(enabled) {
+    state.showStormTracks = !!enabled;
+    saveStormTracksPreference(state.showStormTracks);
+    if (stormTracksTimer) clearInterval(stormTracksTimer);
+    stormTracksTimer = null;
+    if (!state.showStormTracks) {
+        clearStormTracks();
+        return;
+    }
+    // Radars publish a new scan every few minutes; poll while the tab is visible.
+    stormTracksTimer = setInterval(() => {
+        if (!document.hidden) refreshStormTracks(true).catch(() => {});
+    }, STORM_TRACKS_REFRESH_MS);
+    refreshStormTracks(true).catch(() => {});
+}
+
+async function refreshStormTracks(forceFetch = false) {
+    if (!radarMap || !state.showStormTracks) return;
+    const bounds = radarMap.getBounds();
+    if (!bounds || !bounds.isValid()) return;
+    const rounded = _roundedBounds(bounds);
+    const endpoint = `/storm-tracks?min_lat=${rounded.min_lat}&min_lon=${rounded.min_lon}&max_lat=${rounded.max_lat}&max_lon=${rounded.max_lon}`;
+    try {
+        const payload = forceFetch ? await fetchAPI(endpoint) : await fetchAPIDeduped(endpoint);
+        cache.stormCells = Array.isArray(payload?.cells) ? payload.cells : [];
+    } catch (err) {
+        // Keep the last cells on a failed refresh; they carry their own scan time.
+    }
+    renderStormTracks();
+}
+
+function renderStormTracks() {
+    if (!radarMap) return;
+    if (!state.showStormTracks) {
+        clearStormTracks();
+        return;
+    }
+    const cells = Array.isArray(cache.stormCells) ? cache.stormCells : [];
+    const signature = OkoTracks.signature(cells);
+    // Same guard as the alert polygons: a rebuild closes any open popup, and
+    // this runs on every map move.
+    if (stormTracksLayer && signature === stormTracksSignature) return;
+
+    let openPopupId = null;
+    if (stormTracksLayer) {
+        stormTracksLayer.eachLayer((layer) => {
+            if (layer.isPopupOpen && layer.isPopupOpen()) openPopupId = layer.options.cellId;
+        });
+    }
+    clearStormTracks();
+    if (cells.length === 0) return;
+
+    const group = L.layerGroup();
+    let reopen = null;
+    cells.forEach((cell) => {
+        const track = OkoTracks.buildTrack(cell);
+        if (!track) return;
+        const color = STORM_TRACK_COLORS[track.kind] || STORM_TRACK_COLORS.storm;
+        // White under colour, like the alert polygons: tracks sit on the radar.
+        // Nothing but the cell marker is interactive, so the cones never take a
+        // click meant for a warning polygon underneath.
+        const quiet = { interactive: false, lineJoin: 'round' };
+        L.polygon(track.cone, { ...quiet, color: '#ffffff', weight: 4.5, opacity: 0.85, fill: false }).addTo(group);
+        L.polygon(track.cone, { ...quiet, color, weight: 2, opacity: 1, fillColor: color, fillOpacity: 0.08 }).addTo(group);
+        track.ticks.slice(0, -1).forEach((tick) => {
+            L.polyline(tick.line, { ...quiet, color: '#ffffff', weight: 4, opacity: 0.8 }).addTo(group);
+            L.polyline(tick.line, { ...quiet, color, weight: 1.75, opacity: 1 }).addTo(group);
+        });
+
+        const info = OkoTracks.describe(cell);
+        const marks = track.ticks
+            .filter((tick) => tick.at)
+            .map((tick) => `<li>+${tick.minutes} min: ${escapeHtml(formatTime(new Date(tick.at).toISOString()))}</li>`)
+            .join('');
+        const scanned = cell.valid ? `<div>Radar scan ${escapeHtml(formatTime(cell.valid))} (${escapeHtml(String(cell.radar || ''))})</div>` : '';
+        const marker = L.marker(track.apex, {
+            cellId: track.id,
+            keyboard: false,
+            icon: L.divIcon({
+                className: '',
+                html: `<span class="storm-cell-marker kind-${track.kind}" aria-hidden="true"></span>`,
+                iconSize: [18, 18],
+                iconAnchor: [9, 9],
+            }),
+        });
+        marker.bindPopup(`
+            <div class="storm-track-popup">
+                <strong>${escapeHtml(info.title)}</strong>
+                ${info.lines.map((line) => `<div>${escapeHtml(line)}</div>`).join('')}
+                ${scanned}
+                ${marks ? `<div class="storm-track-marks">Cone marks at current motion:<ul>${marks}</ul></div>` : ''}
+                <div class="storm-track-note">Straight-line radar estimate, not an NWS forecast. Storms turn, split and change speed.</div>
+            </div>
+        `, { maxHeight: 260, autoPanPadding: [16, 16] });
+        marker.addTo(group);
+        if (openPopupId && openPopupId === track.id) reopen = marker;
+    });
+
+    stormTracksLayer = group.addTo(radarMap);
+    stormTracksSignature = signature;
+    if (reopen) reopen.openPopup();
 }
 
 function renderAlertPolygons() {
@@ -4188,6 +4329,13 @@ function setupControls() {
         }
         scheduleViewportOverlayRefresh(state.showFireOverlay);
     });
+
+    const stormTracksToggle = document.getElementById('storm-tracks-toggle');
+    if (stormTracksToggle) {
+        stormTracksToggle.checked = loadStormTracksPreference();
+        stormTracksToggle.addEventListener('change', (e) => setStormTracksEnabled(e.target.checked));
+        if (stormTracksToggle.checked) setStormTracksEnabled(true);
+    }
 
     document.getElementById('alert-test-toggle-btn').addEventListener('click', async () => {
         state.showTestAlert = !state.showTestAlert;

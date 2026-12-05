@@ -24,6 +24,7 @@ DEFAULT_TTL = {
     # Provider-specific buckets (used by weather_client cache_type values)
     "point_nws": 86400,
     "alerts_nws": 60,
+    "storm_cells_iem": 120,
     "current_nws": 300,
     "forecast_nws": 900,
     "hourly_nws": 900,
@@ -60,6 +61,7 @@ STORM_APPROACHING_TTL = {
 
     "point_nws": 86400,
     "alerts_nws": 60,
+    "storm_cells_iem": 120,
     "current_nws": 180,
     "forecast_nws": 600,
     "hourly_nws": 300,
@@ -96,6 +98,7 @@ ACTIVE_STORM_TTL = {
 
     "point_nws": 86400,
     "alerts_nws": 60,
+    "storm_cells_iem": 120,
     "current_nws": 120,
     "forecast_nws": 300,
     "hourly_nws": 300,
