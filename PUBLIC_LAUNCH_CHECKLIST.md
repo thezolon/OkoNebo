@@ -58,7 +58,7 @@ Go to: https://github.com/thezolon/OkoNebo/settings
 ### 5. Optional: Social Preview Image
 Go to: https://github.com/thezolon/OkoNebo/settings
 
-- [ ] Under "Social preview", upload `docs/images/OkoNebo-ScreenCapture.png` as the preview image for social media shares
+- [ ] Under "Social preview", upload `docs/images/okonebo-dashboard.jpg` as the preview image for social media shares
 
 ## 🚀 Post-Launch
 

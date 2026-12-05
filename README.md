@@ -25,6 +25,7 @@ This project is also a personal demonstration of AI-assisted software developmen
 - **Event timeline** - searchable/filterable event log with category filters (Observations, Alerts, Refreshes, System events)
 - **Admin observability** - real-time request/response metrics, error tracking, server connection monitoring, and operational health dashboard
 - **Radar** - RainViewer with OWM overlay option; Esri/OSM/CARTO base layers
+- **Storm tracks** - optional overlay of radar-tracked storm cells with one-hour projection cones, hazard colours, and a list of cells heading for your monitored locations (US only; estimates, not NWS forecasts)
 - **AQI fallback** - OpenWeather AQI when configured, with keyless Open-Meteo fallback
 - **PWS** - personal weather station comparison and trend chart
 - **Home Assistant integration** - native weather platform endpoint and automation trigger support
@@ -34,9 +35,9 @@ This project is also a personal demonstration of AI-assisted software developmen
 
 ## Screenshot
 
-![OkoNebo Dashboard](docs/images/OkoNebo-ScreenCapture.webp)
+![OkoNebo dashboard showing warning polygons and storm tracks](docs/images/okonebo-dashboard.webp)
 
-*Main dashboard view showing current conditions, 7-day forecast, alerts, radar, and operational metrics*
+*Main dashboard at a demo location: current conditions, warning polygons, storm tracks with an approaching-storm entry, forecast and radar*
 
 ## Quick Start
 

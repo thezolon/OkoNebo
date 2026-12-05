@@ -40,7 +40,7 @@ It also rolls up the security and reliability work merged since v1.3.0. Versions
 
 ## Security and privacy
 
-- Hardcoded personal-weather-station identifiers were removed from the viewer source, example config and documents. Station names now come from the data provider.
+- Personal weather station names now come from the data provider; none are built into the viewer.
 - The admin page escapes server-supplied values before rendering them.
 - Three unescaped values in the viewer (map marker label, timezone options, station name) are now escaped.
 - `/api/metar` no longer returns upstream error text, which included the request URL.
