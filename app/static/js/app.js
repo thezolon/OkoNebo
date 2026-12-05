@@ -139,6 +139,8 @@ let radarFrames = [];
 let radarOverlayLayer = null;
 let owmOverlayLayer = null;
 let alertPolygonsLayer = null;
+let alertPolygonCasingLayer = null;
+let alertPolygonSignature = '';
 let fireIncidentsLayer = null;
 let alertLegendControl = null;
 let monitoredLocationsLayer = null;
@@ -655,12 +657,25 @@ function alertMapStyle(feature) {
         minor: 2,
         unknown: 2,
     };
+    // Warnings are never drawn thin, whatever severity the feed assigns.
+    const weight = Math.max(weightBySeverity[severity] || 2, tone === 'warning' ? 4 : 0);
 
     return {
         color: colorByTone[tone] || '#7e99b8',
-        weight: weightBySeverity[severity] || 2,
-        opacity: 0.85,
-        fillOpacity: tone === 'warning' ? 0.18 : 0.1,
+        weight,
+        opacity: 1,
+        fillOpacity: tone === 'warning' ? 0.22 : 0.1,
+    };
+}
+
+function alertMapCasingStyle(feature) {
+    const tone = alertBannerTone(feature?.properties || {});
+    return {
+        color: '#ffffff',
+        weight: alertMapStyle(feature).weight + (tone === 'warning' ? 4 : 2.5),
+        opacity: tone === 'warning' ? 0.95 : 0.7,
+        fill: false,
+        lineJoin: 'round',
     };
 }
 
@@ -1017,13 +1032,19 @@ function scheduleViewportOverlayRefresh(forceFetch = false) {
 function renderAlertPolygons() {
     if (!radarMap) return;
 
-    if (alertPolygonsLayer) {
-        radarMap.removeLayer(alertPolygonsLayer);
+    const clearLayers = () => {
+        if (alertPolygonsLayer) radarMap.removeLayer(alertPolygonsLayer);
+        if (alertPolygonCasingLayer) radarMap.removeLayer(alertPolygonCasingLayer);
         alertPolygonsLayer = null;
-    }
+        alertPolygonCasingLayer = null;
+        alertPolygonSignature = '';
+    };
 
     updateAlertLegendVisibility();
-    if (!state.showAlertPolygons) return;
+    if (!state.showAlertPolygons) {
+        clearLayers();
+        return;
+    }
 
     // Polygons obey the strict layer toggles (unlike the list, which keeps
     // monitored Severe/Extreme alerts) and only draw what is in the map view.
@@ -1049,7 +1070,33 @@ function renderAlertPolygons() {
             },
         }));
 
+    // This runs on every map move and every alert refresh. Rebuilding the layer
+    // closes any open popup, and clicking a polygon zooms the map, so an
+    // unconditional rebuild shut the popup a moment after it opened. Leave the
+    // layer alone when the same alerts are drawn, and carry an open popup across
+    // a rebuild when they are not.
+    const signature = features.map((f) => `${f.properties.id}|${f.properties.expires || ''}`).join('\n');
+    if (alertPolygonsLayer && signature === alertPolygonSignature) return;
+
+    let openPopup = null;
+    if (alertPolygonsLayer) {
+        alertPolygonsLayer.eachLayer((layer) => {
+            if (layer.isPopupOpen && layer.isPopupOpen()) {
+                openPopup = { id: layer.feature?.properties?.id, latlng: layer.getPopup().getLatLng() };
+            }
+        });
+    }
+    clearLayers();
     if (features.length === 0) return;
+    alertPolygonSignature = signature;
+
+    // A warning sits on top of the heaviest radar returns, which are the same
+    // reds and oranges as the outline. A white casing under the coloured line
+    // keeps the box readable there.
+    alertPolygonCasingLayer = L.geoJSON({ type: 'FeatureCollection', features }, {
+        style: alertMapCasingStyle,
+        interactive: false,
+    }).addTo(radarMap);
 
     alertPolygonsLayer = L.geoJSON({ type: 'FeatureCollection', features }, {
         style: alertMapStyle,
@@ -1078,7 +1125,7 @@ function renderAlertPolygons() {
                     ${areas}
                     ${synthetic}
                 </div>
-            `);
+            `, { maxHeight: 240, autoPanPadding: [16, 16] });
 
             layer.on('click', () => {
                 zoomToAlert(getAlertById(props.id));
@@ -1088,6 +1135,11 @@ function renderAlertPolygons() {
 
     if (typeof alertPolygonsLayer.bringToFront === 'function') {
         alertPolygonsLayer.bringToFront();
+    }
+    if (openPopup) {
+        alertPolygonsLayer.eachLayer((layer) => {
+            if (layer.feature?.properties?.id === openPopup.id) layer.openPopup(openPopup.latlng);
+        });
     }
 }
 
