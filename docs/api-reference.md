@@ -370,6 +370,8 @@ Provider call counts since server start.
 
 Full runtime diagnostics snapshot: request counts, error rates, recent event timeline, last client-side metric snapshot.
 
+The `location` block (coordinates and label) is returned only to admins, or to any caller when auth is disabled. Other callers, including viewers and agent tokens, get `lat`, `lon` and `label` as `null` with `"location_redacted": true`; the timezone and every other field are unchanged.
+
 ### `GET /api/support-bundle`
 
 Safe-to-share redacted bundle. No keys, no coordinates, no passwords. See [support-troubleshooting.md](support-troubleshooting.md).
