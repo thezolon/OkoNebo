@@ -617,7 +617,7 @@ def _station_urls(point: dict) -> list[tuple[str, str]]:
     Points cached before station_ids existed only carry station_url, so that
     single station is treated as the whole list.
     """
-    ids = [str(i) for i in (point.get("station_ids") or []) if i]
+    ids = [str(i) for i in (point.get("station_ids") or []) if re.fullmatch(r"[A-Za-z0-9]{3,8}", str(i))]
     if not ids:
         first = str(point["station_url"]).rsplit("/observations/latest", 1)[0].rsplit("/", 1)[-1]
         return [(first, point["station_url"])]
@@ -650,7 +650,9 @@ async def _resolve_point(lat: float, lon: float, user_agent: str) -> dict:
         station_ids = [
             str(f["properties"]["stationIdentifier"])
             for f in station_data["features"]
-            if isinstance(f, dict) and (f.get("properties") or {}).get("stationIdentifier")
+            if isinstance(f, dict)
+            # The id is placed in a request path, so accept only the plain form.
+            and re.fullmatch(r"[A-Za-z0-9]{3,8}", str((f.get("properties") or {}).get("stationIdentifier") or ""))
         ][:NWS_MAX_STATIONS]
         if not station_ids:
             raise RuntimeError("NWS: no observation stations found for this point")
