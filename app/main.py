@@ -1973,6 +1973,14 @@ async def api_push_unsubscribe(payload: dict[str, Any] = Body(...)):
     return {"ok": True, "subscription_count": len(updated)}
 
 
+def _request_is_admin(request: Request) -> bool:
+    """True for an admin session, or for any caller when auth is disabled (local mode)."""
+    if not AUTH_ENABLED:
+        return True
+    identity = _request_identity(request)
+    return bool(identity) and identity.get("role") == "admin"
+
+
 def _require_admin_identity(request: Request) -> dict[str, Any]:
     if not AUTH_ENABLED:
         raise HTTPException(status_code=400, detail="Enable auth before managing agent tokens")
@@ -3124,7 +3132,7 @@ async def api_stats():
     tags=["Debug"],
     include_in_schema=False,  # Issue #45: hidden from public OpenAPI docs; TODO: enforce auth dependency
 )
-async def api_debug():
+async def api_debug(request: Request):
     active_rate_limit_clients = 0
     now = time.time()
     cutoff = now - RATE_LIMIT_WINDOW_SEC
@@ -3155,16 +3163,26 @@ async def api_debug():
         "has_recent_failures": bool(client_icon_health.get("fallback_count")),
     }
 
+    # Precise home position is admin-only; everyone else gets it redacted rather than a
+    # 403 so the rest of the diagnostics stay readable. With auth disabled (local mode)
+    # every caller is effectively the operator, matching /api/test-provider.
+    debug_location: dict[str, Any]
+    if _request_is_admin(request):
+        debug_location = {"lat": LAT, "lon": LON, "label": LABEL, "timezone": TIMEZONE}
+    else:
+        debug_location = {
+            "lat": None,
+            "lon": None,
+            "label": None,
+            "timezone": TIMEZONE,
+            "location_redacted": True,
+        }
+
     return {
         "server_time": int(time.time()),
         "server_started_at": SERVER_STARTED_AT,
         "uptime_seconds": int(time.time()) - SERVER_STARTED_AT,
-        "location": {
-            "lat": LAT,
-            "lon": LON,
-            "label": LABEL,
-            "timezone": TIMEZONE,
-        },
+        "location": debug_location,
         "integrations": {
             "owm_available": bool(PROVIDERS.get("openweather", {}).get("enabled") and OWM_KEY),
             "pws_available": bool(PROVIDERS.get("pws", {}).get("enabled") and PWS_KEY and PWS_STATIONS),
