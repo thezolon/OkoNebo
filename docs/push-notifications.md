@@ -1,6 +1,6 @@
 # Browser Push Notifications
 
-OkoNebo can send **Web Push notifications** to browsers that have subscribed, triggered automatically when the weather threat level transitions. No third-party push service is required — push is delivered directly using the Web Push protocol and VAPID keys stored on your server.
+OkoNebo can send **Web Push notifications** to browsers that have subscribed, sent automatically by the server when the weather threat level changes or a warning is issued. No browser needs to be open: the server checks for alerts on its own schedule (every 60 seconds by default, `THREAT_WATCH_INTERVAL_SEC`). No third-party push service is required — push is delivered directly using the Web Push protocol and VAPID keys stored on your server.
 
 ---
 
@@ -18,7 +18,7 @@ OkoNebo can send **Web Push notifications** to browsers that have subscribed, tr
 2. The browser fetches the VAPID public key from `GET /api/push/config`.
 3. The browser subscribes using the Web Push API and posts the subscription object to `POST /api/push/subscribe`.
 4. The server stores the subscription in the encrypted settings store.
-5. When a threat-level transition is detected (see [webhooks.md](webhooks.md) for threat levels), the server sends a push message to all stored subscriptions.
+5. When a notification is due (see [webhooks.md](webhooks.md) for the threat tiers and legacy levels), the server sends a push message to all stored subscriptions.
 6. The browser's service worker receives the push and shows a notification.
 
 ---
@@ -81,22 +81,28 @@ Content-Type: application/json
 
 ---
 
+## When a push is sent
+
+- A **threat-level transition** whose new legacy level is `approaching` or `active`. Going back to `default` sends a webhook but no push.
+- Every **individual warning-tier alert** the first time it is seen, and again if it escalates (for example warning to emergency).
+
 ## Push Notification Payload
 
-Push messages sent on threat-level transitions include:
+The notification title names the hazard first (for example `Tornado Warning`); the body is the alert headline, or `until <expiry time>` when there is no headline. A repeat for the same alert replaces the earlier notification instead of stacking (alert pushes use the tag `okonebo-alert-<alert id>`).
+
+The message also carries a `data` object, which is the same JSON a webhook receives (`threat_level_transition` or `alert_issued`; see [webhooks.md](webhooks.md)):
 
 ```json
 {
-  "event": "threat_level_transition",
-  "current_level": "active",
-  "previous_level": "approaching",
-  "alerts_count": 2,
-  "location": "Home",
-  "timestamp": 1712345678
+  "title": "Tornado Warning",
+  "body": "Tornado Warning issued for Example County",
+  "tag": "okonebo-alert-example-alert-id",
+  "url": "/",
+  "data": { "event": "alert_issued", "tier": "emergency", "current_level": "active" }
 }
 ```
 
-The browser's service worker is responsible for rendering the notification. The default service worker bundled with OkoNebo shows the location name and alert count as the notification body.
+The browser's service worker is responsible for rendering the notification.
 
 ---
 
@@ -121,7 +127,7 @@ print(s.get('push.vapid_public_key'))
 | Symptom | Check |
 |---------|-------|
 | "Push not supported" in the UI | Browser or connection does not meet HTTPS requirement |
-| Test push appears but live alerts don't | Confirm threat-level transitions are actually occurring (check `/api/alerts`) |
+| Test push appears but live alerts don't | Confirm alerts are actually in effect for a monitored location (check `/api/threat`) |
 | Notification permission was denied | Re-enable in browser site settings; the server cannot re-prompt after denial |
 | "subscription_count: 0" after subscribing | Check browser console for Web Push subscription errors; ensure VAPID public key round-trips correctly |
 | Old devices no longer receive pushes | Subscriptions expire; re-subscribe from the admin panel |

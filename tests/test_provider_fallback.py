@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
 
-from app import main
+from app import main, threat
 
 
 class ProviderFallbackTests(unittest.IsolatedAsyncioTestCase):
@@ -299,14 +299,19 @@ class AQIFallbackTests(unittest.IsolatedAsyncioTestCase):
 
 class PushNotificationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self._orig_last_threat = main._LAST_THREAT_LEVEL
+        self._orig_monitor = main._THREAT_MONITOR
+        self._state: dict = {}
+        main._THREAT_MONITOR = threat.ThreatMonitor(
+            lambda: self._state or None, lambda value: self._state.update(value)
+        )
 
     async def asyncTearDown(self):
-        main._LAST_THREAT_LEVEL = self._orig_last_threat
+        main._THREAT_MONITOR = self._orig_monitor
 
     async def test_transition_push_uses_previous_level_and_no_duplicate_spam(self):
-        main._LAST_THREAT_LEVEL = "default"
-        alerts = [{"event": "Severe Thunderstorm Warning", "status": "active", "severity": "Severe"}]
+        # Real alert shape: no "status" key, as built by wc.get_alerts.
+        alerts = [{"id": "t-1", "event": "Severe Thunderstorm Warning", "severity": "Severe",
+                   "headline": "Severe Thunderstorm Warning issued", "expires": "2026-01-01T00:00:00Z"}]
 
         with (
             patch("app.main._load_webhooks", return_value=[]),
@@ -317,8 +322,13 @@ class PushNotificationTests(unittest.IsolatedAsyncioTestCase):
 
         push_mock.assert_awaited_once()
         payload = push_mock.await_args.args[0]
+        self.assertEqual(payload["title"], "Severe Thunderstorm Warning")
         self.assertEqual(payload["data"]["previous_level"], "default")
         self.assertEqual(payload["data"]["current_level"], "active")
+        self.assertEqual(payload["data"]["previous_tier"], "none")
+        self.assertEqual(payload["data"]["current_tier"], "warning")
+        self.assertEqual(payload["data"]["alerts"][0]["tier"], "warning")
+        self.assertIn("status", payload["data"]["alerts"][0])
 
     async def test_push_subscribe_and_unsubscribe_round_trip(self):
         existing = main.SECURE_STORE.get_json(main._PUSH_SUBSCRIPTIONS_STORE_KEY, None)

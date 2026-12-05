@@ -95,9 +95,38 @@ Returns a list of timestamped observation snapshots in ascending chronological o
 
 ### `GET /api/alerts`
 
-Active NWS weather alerts for all monitored locations. Cached 5 min.
+Active NWS weather alerts for all monitored locations. Cached 1 min.
 
 Returns `{ "alerts": [...], "updated_at": ... }`. Each alert includes `id`, `event`, `severity`, `urgency`, `certainty`, `headline`, `description`, `instruction`, `expires`, `geometry` (GeoJSON when available), and `locations` (which monitored points are affected). Returns `{ "alerts": [] }` when no alerts are active.
+
+---
+
+### `GET /api/threat`
+
+Current threat tier: the highest-tier alert affecting a monitored location. Alerts that are only in view on the map are not counted. Cached 1 min (shares the alerts cache).
+
+Returns:
+
+```json
+{
+  "tier": "warning",
+  "level": "active",
+  "count": 2,
+  "max_severity": "severe",
+  "top_alert": {
+    "id": "example-alert-id",
+    "event": "Severe Thunderstorm Warning",
+    "severity": "Severe",
+    "headline": "Severe Thunderstorm Warning issued for Example County",
+    "expires": "2026-01-01T05:00:00-06:00"
+  },
+  "as_of": 1712345678,
+  "stale": false,
+  "checked_at": 1712345700
+}
+```
+
+`tier` is one of `none`, `advisory`, `watch`, `warning`, `emergency`. `level` is the legacy `default` / `approaching` / `active`. `top_alert` is `null` when nothing is in effect; its text fields come from the upstream feed and should be treated as plain text. `as_of` is when the alert data last came from the upstream feed, in Unix seconds, or `null` if nothing has been fetched since the server started. `stale` is `true` when `as_of` is `null` or more than 3 minutes old: treat a stale `none` as unknown, not as all clear. `checked_at` is when the response was built. Returns `502` if alerts cannot be fetched. Requires the `weather.read` scope.
 
 ---
 

@@ -15,7 +15,7 @@ from typing import Any, Awaitable, Callable, Optional
 
 import httpx
 
-from app import comfort
+from app import comfort, threat
 
 from . import cache_db
 from .redaction import redact_text
@@ -110,6 +110,16 @@ def _bump_upstream_call(name: str) -> None:
 def record_upstream_call(name: str) -> None:
     """Public helper for other modules (for example, tile proxy calls)."""
     _bump_upstream_call(name)
+
+
+# Wall-clock time of the last successful upstream fetch of monitored-location
+# alerts. Cached and stale-while-revalidate reads do not move it, so it is the
+# honest answer to "how old is the alert picture".
+_ALERTS_FETCHED_AT: float | None = None
+
+
+def get_alerts_fetched_at() -> float | None:
+    return _ALERTS_FETCHED_AT
 
 
 def get_upstream_call_stats() -> dict[str, Any]:
@@ -292,7 +302,7 @@ class HybridTTLCache:
         Affects how long we wait before considering SQLite data stale.
         """
         self._current_alerts = alerts
-        self._threat_level = self._db.get_threat_level(alerts)
+        self._threat_level = threat.assess(alerts).level
 
     def get_stats(self) -> dict:
         """Get cache statistics."""
@@ -820,7 +830,7 @@ async def get_alerts(lat: float, lon: float, user_agent: str) -> list[dict]:
             for f in raw.get("features", [])
         ]
 
-    return await _get_or_refresh_shared(key, cache_type="alerts_nws", ttl=300, producer=_producer)
+    return await _get_or_refresh_shared(key, cache_type="alerts_nws", ttl=60, producer=_producer)
 
 
 async def get_alerts_multi(locations: list[dict], user_agent: str) -> list[dict]:
@@ -857,9 +867,11 @@ async def get_alerts_multi(locations: list[dict], user_agent: str) -> list[dict]
             reverse=True,
         )
         _cache.set_threat_level(result)
+        global _ALERTS_FETCHED_AT
+        _ALERTS_FETCHED_AT = time.time()
         return result
 
-    return await _get_or_refresh_shared(cache_key, cache_type="alerts_nws", ttl=300, producer=_producer)
+    return await _get_or_refresh_shared(cache_key, cache_type="alerts_nws", ttl=60, producer=_producer)
 
 
 # ---------------------------------------------------------------------------

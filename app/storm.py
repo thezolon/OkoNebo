@@ -29,6 +29,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.threat import affects_monitored_location
+
 # Severity weights for alerts affecting a monitored location.
 _ALERT_WEIGHTS = {
     "extreme": 50,
@@ -89,17 +91,6 @@ def _to_float(value: Any) -> float | None:
         return None
 
 
-def _affects_monitored_location(alert: dict[str, Any]) -> bool:
-    """Viewport sweeps tag alerts with pseudo-locations such as 'Viewport SW'."""
-    locations = alert.get("monitored_locations")
-    if not isinstance(locations, list):
-        # Point queries carry no location tags; those are already local.
-        return True
-    if not locations:
-        return True
-    return any(not str(name).lower().startswith("viewport") for name in locations)
-
-
 def _severity_class(severity: Any) -> str:
     value = str(severity or "").strip().lower()
     return value if value in _ALERT_WEIGHTS else "unknown"
@@ -118,7 +109,7 @@ def compute_storm_index(
 
     # 1. Alerts, but only those affecting a monitored location.
     floor = "low"
-    local_alerts = [a for a in (alerts or []) if _affects_monitored_location(a)]
+    local_alerts = [a for a in (alerts or []) if affects_monitored_location(a)]
     for alert in local_alerts:
         severity = _severity_class(alert.get("severity"))
         score += _ALERT_WEIGHTS[severity]
