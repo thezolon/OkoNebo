@@ -178,3 +178,99 @@ def cells_in_view(
     merged = _merge_duplicates(in_box)
     merged.sort(key=lambda c: (-_KIND_RANK[c["kind"]], -c["max_dbz"], c["id"]))
     return [{k: v for k, v in cell.items() if not k.startswith("_")} for cell in merged[: max(0, int(limit))]]
+
+
+# --- Closest approach to a monitored location --------------------------------
+
+KM_PER_MILE = 1.609344
+APPROACH_MAX_MISS_KM = 40.0        # about 25 miles either side of the centre line
+APPROACH_MAX_ETA_MIN = 180.0
+APPROACH_SEARCH_DEG = 3.5          # how far around a location to look for cells
+MAX_APPROACHING = 8
+# Past this, a straight line says little about where a storm will be.
+APPROACH_LOW_CONFIDENCE_MIN = 60.0
+
+
+def closest_approach(cell: dict[str, Any], lat: float, lon: float, now: float) -> dict[str, Any] | None:
+    """Where and when the cell's straight-line track passes nearest a point.
+
+    None when the cell is moving away, has already passed, or the pass is too
+    distant or too far off to mean anything. The time accounts for the age of
+    the radar scan: the cell has kept moving since it was observed.
+    """
+    valid = _parse_valid(cell.get("valid"))
+    speed_kt = _number(cell.get("speed_kt"))
+    heading = _number(cell.get("heading_deg"))
+    cell_lat, cell_lon = _number(cell.get("lat")), _number(cell.get("lon"))
+    if valid is None or speed_kt is None or heading is None or cell_lat is None or cell_lon is None or speed_kt <= 0:
+        return None
+
+    # Flat-earth offsets in km with the point at the origin; fine at these ranges.
+    x = math.radians(cell_lon - lon) * math.cos(math.radians((cell_lat + lat) / 2.0)) * 6371.0
+    y = math.radians(cell_lat - lat) * 6371.0
+    vx, vy = math.sin(math.radians(heading)), math.cos(math.radians(heading))
+    along_km = -(x * vx + y * vy)
+    if along_km < 0:
+        return None
+    miss_km = abs(x * vy - y * vx)
+    km_per_min = speed_kt * 1.852 / 60.0
+    eta_min = along_km / km_per_min - (now - valid.timestamp()) / 60.0
+    if eta_min < -5.0 or eta_min > APPROACH_MAX_ETA_MIN or miss_km > APPROACH_MAX_MISS_KM:
+        return None
+    eta = max(0, round(eta_min))
+    return {
+        "miss_mi": round(miss_km / KM_PER_MILE, 1),
+        "eta_min": eta,
+        "at": datetime.fromtimestamp(now + eta * 60.0, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "distance_mi": round(math.hypot(x, y) / KM_PER_MILE),
+        "confidence": "low" if eta > APPROACH_LOW_CONFIDENCE_MIN else "fair",
+    }
+
+
+def _clean_locations(locations: Any) -> list[tuple[float, float, str]]:
+    cleaned: list[tuple[float, float, str]] = []
+    for loc in locations if isinstance(locations, list) else []:
+        if not isinstance(loc, dict):
+            continue
+        lat, lon = _number(loc.get("lat")), _number(loc.get("lon"))
+        if lat is None or lon is None:
+            continue
+        cleaned.append((lat, lon, str(loc.get("label") or "Location")[:60]))
+    return cleaned
+
+
+def nearest_approach(cell: dict[str, Any], locations: Any, now: float) -> dict[str, Any] | None:
+    """The closest pass this cell makes to any monitored location, labelled with which one."""
+    best: dict[str, Any] | None = None
+    for lat, lon, label in _clean_locations(locations):
+        approach = closest_approach(cell, lat, lon, now)
+        if approach and (best is None or approach["miss_mi"] < best["miss_mi"]):
+            best = {"location": label, **approach}
+    return best
+
+
+def approaching_cells(raw: Any, locations: Any, now: float, limit: int = MAX_APPROACHING) -> list[dict[str, Any]]:
+    """Cells whose track passes near a monitored location: worst hazard first, then soonest.
+
+    Independent of any map view: a storm two hours out is usually off screen.
+    """
+    found: dict[str, dict[str, Any]] = {}
+    for lat, lon, _label in _clean_locations(locations):
+        nearby = cells_in_view(
+            raw,
+            lat - APPROACH_SEARCH_DEG, lon - APPROACH_SEARCH_DEG,
+            lat + APPROACH_SEARCH_DEG, lon + APPROACH_SEARCH_DEG,
+            now, limit=500,
+        )
+        for cell in nearby:
+            approach = nearest_approach(cell, locations, now)
+            if approach is None:
+                continue
+            known = found.get(cell["id"])
+            if known is None or approach["miss_mi"] < known["approach"]["miss_mi"]:
+                found[cell["id"]] = {**cell, "approach": approach}
+    ordered = sorted(
+        found.values(),
+        key=lambda c: (-_KIND_RANK[c["kind"]], c["approach"]["eta_min"], c["approach"]["miss_mi"], c["id"]),
+    )
+    return ordered[: max(0, int(limit))]

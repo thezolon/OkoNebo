@@ -136,7 +136,9 @@ Returns:
 ```
 
 - `heading_deg` is the direction the cell is moving toward. `kind` is `rotation`, `hail` or `storm`. `valid` is the radar scan time.
-- If the feed cannot be reached, the response is `available: false` with an empty `cells` list, not an error.
+- Each cell has an `approach` field: `null`, or the closest pass its straight-line track makes to a monitored location, as `{"location", "miss_mi", "eta_min", "at", "distance_mi", "confidence"}`. A pass is reported only within 25 miles and 3 hours. `confidence` is `fair` up to an hour out and `low` beyond.
+- `approaching` lists up to 8 cells that have an `approach`, worst hazard first and then soonest. It is not limited to the bounding box, because a storm two hours out is usually off screen.
+- If the feed cannot be reached, the response is `available: false` with empty `cells` and `approaching` lists, not an error.
 - A track drawn from a cell is a straight-line estimate of current radar motion. It is not an NWS forecast and plays no part in the threat tier or notifications.
 
 ### `GET /api/threat`

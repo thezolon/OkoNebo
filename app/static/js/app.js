@@ -59,6 +59,7 @@ const cache = {
     alerts: [],
     alertsViewport: [],
     stormCells: [],
+    stormApproaching: [],
     firewatch: [],
     firewatchViewport: [],
     owm: null,
@@ -147,6 +148,7 @@ let fireIncidentsLayer = null;
 let stormTracksLayer = null;
 let stormTracksSignature = '';
 let stormTracksTimer = null;
+let pendingStormPopupId = null;
 let alertLegendControl = null;
 let monitoredLocationsLayer = null;
 let radarAnimating = false;
@@ -1067,6 +1069,69 @@ function clearStormTracks() {
     stormTracksSignature = '';
 }
 
+function openStormPopup(cellId) {
+    if (!stormTracksLayer || !cellId) return false;
+    let opened = false;
+    stormTracksLayer.eachLayer((layer) => {
+        if (!opened && layer.options && layer.options.cellId === cellId && layer.openPopup) {
+            layer.openPopup();
+            opened = true;
+        }
+    });
+    return opened;
+}
+
+// One line of approach wording as escaped HTML, or '' when the cell is not
+// heading for a monitored location.
+function stormApproachHtml(approach) {
+    const info = OkoTracks.describeApproach(approach);
+    if (!info) return '';
+    const caveat = info.caveat ? ` <span class="storm-approach-caveat">${escapeHtml(info.caveat)}</span>` : '';
+    return `Closest to ${escapeHtml(info.location)}: ${escapeHtml(info.where)}, ${escapeHtml(info.when)}.${caveat}`;
+}
+
+/*
+ * Sidebar list of tracked cells heading for a monitored location. It answers
+ * "is any of this coming at me, and when" without reading cones off the map,
+ * and it includes cells that are still off screen.
+ */
+function renderApproachingStorms() {
+    const section = document.getElementById('approaching-storms');
+    if (!section) return;
+    if (!state.showStormTracks) {
+        section.hidden = true;
+        return;
+    }
+    section.hidden = false;
+    const list = document.getElementById('approaching-storms-list');
+    const cells = Array.isArray(cache.stormApproaching) ? cache.stormApproaching : [];
+    if (cells.length === 0) {
+        list.innerHTML = '<div class="approach-empty">No tracked storm is on a line toward your locations right now.</div>';
+        return;
+    }
+    list.innerHTML = cells.map((cell) => {
+        const info = OkoTracks.describe(cell);
+        const approach = OkoTracks.describeApproach(cell.approach);
+        if (!approach) return '';
+        const hazards = info.lines.filter((line) => !line.startsWith('Moving') && !line.startsWith('Peak')).slice(0, 2);
+        return `
+            <button type="button" class="approach-card kind-${info.kind}${approach.low ? ' low' : ''}" data-cell-id="${escapeHtml(String(cell.id))}">
+                <span class="approach-when">${escapeHtml(approach.when)}</span>
+                <span class="approach-title">${escapeHtml(info.title)}</span>
+                <span class="approach-detail">${escapeHtml(approach.where)} from ${escapeHtml(approach.location)}${hazards.length ? ` · ${hazards.map(escapeHtml).join(' · ')}` : ''}</span>
+            </button>`;
+    }).join('');
+    list.querySelectorAll('.approach-card').forEach((button) => {
+        button.addEventListener('click', () => {
+            const cell = cells.find((c) => String(c.id) === button.dataset.cellId);
+            if (!cell || !radarMap) return;
+            pendingStormPopupId = String(cell.id);
+            if (openStormPopup(pendingStormPopupId)) pendingStormPopupId = null;
+            radarMap.panTo([cell.lat, cell.lon]);
+        });
+    });
+}
+
 function setStormTracksEnabled(enabled) {
     state.showStormTracks = !!enabled;
     saveStormTracksPreference(state.showStormTracks);
@@ -1074,6 +1139,7 @@ function setStormTracksEnabled(enabled) {
     stormTracksTimer = null;
     if (!state.showStormTracks) {
         clearStormTracks();
+        renderApproachingStorms();
         return;
     }
     // Radars publish a new scan every few minutes; poll while the tab is visible.
@@ -1092,10 +1158,13 @@ async function refreshStormTracks(forceFetch = false) {
     try {
         const payload = forceFetch ? await fetchAPI(endpoint) : await fetchAPIDeduped(endpoint);
         cache.stormCells = Array.isArray(payload?.cells) ? payload.cells : [];
+        cache.stormApproaching = Array.isArray(payload?.approaching) ? payload.approaching : [];
     } catch (err) {
         // Keep the last cells on a failed refresh; they carry their own scan time.
     }
     renderStormTracks();
+    renderApproachingStorms();
+    if (pendingStormPopupId && openStormPopup(pendingStormPopupId)) pendingStormPopupId = null;
 }
 
 function renderStormTracks() {
@@ -1141,6 +1210,7 @@ function renderStormTracks() {
             .filter((tick) => tick.at)
             .map((tick) => `<li>+${tick.minutes} min: ${escapeHtml(formatTime(new Date(tick.at).toISOString()))}</li>`)
             .join('');
+        const approachLine = stormApproachHtml(cell.approach);
         const scanned = cell.valid ? `<div>Radar scan ${escapeHtml(formatTime(cell.valid))} (${escapeHtml(String(cell.radar || ''))})</div>` : '';
         const marker = L.marker(track.apex, {
             cellId: track.id,
@@ -1155,6 +1225,7 @@ function renderStormTracks() {
         marker.bindPopup(`
             <div class="storm-track-popup">
                 <strong>${escapeHtml(info.title)}</strong>
+                ${approachLine ? `<div class="storm-approach">${approachLine}</div>` : ''}
                 ${info.lines.map((line) => `<div>${escapeHtml(line)}</div>`).join('')}
                 ${scanned}
                 ${marks ? `<div class="storm-track-marks">Cone marks at current motion:<ul>${marks}</ul></div>` : ''}

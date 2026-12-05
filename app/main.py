@@ -2949,10 +2949,18 @@ async def api_storm_tracks(
     except Exception as exc:
         # An optional overlay: its failure must never surface as a broken map.
         LOGGER.warning(f"Storm cell feed unavailable: {redact_text(str(exc))}")
-        return {"available": False, "cells": [], "checked_at": int(now), "source": "NEXRAD storm attributes via IEM"}
+        return {
+            "available": False, "cells": [], "approaching": [],
+            "checked_at": int(now), "source": "NEXRAD storm attributes via IEM",
+        }
+    cells = storm_tracks.cells_in_view(raw, lo_lat, lo_lon, hi_lat, hi_lon, now)
+    for cell in cells:
+        cell["approach"] = storm_tracks.nearest_approach(cell, ALERT_LOCATIONS, now)
     return {
         "available": True,
-        "cells": storm_tracks.cells_in_view(raw, lo_lat, lo_lon, hi_lat, hi_lon, now),
+        "cells": cells,
+        # Not limited to the map view: a storm two hours out is usually off screen.
+        "approaching": storm_tracks.approaching_cells(raw, ALERT_LOCATIONS, now),
         "checked_at": int(now),
         "source": "NEXRAD storm attributes via IEM",
     }

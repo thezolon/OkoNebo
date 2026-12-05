@@ -107,6 +107,68 @@ class ViewTests(unittest.TestCase):
             self.assertEqual(storm_tracks.cells_in_view(raw, 40, -92, 42, -88, NOW), [])
 
 
+HOME = [{"lat": 41.0, "lon": -90.0, "label": "Home"}]
+
+
+class ApproachTests(unittest.TestCase):
+    def _clean(self, **kw):
+        return storm_tracks.normalize_cell(_cell(**kw), NOW)
+
+    def test_cell_heading_straight_at_the_point(self):
+        # Due south of the point, moving north at 30 kt, scan 2 minutes old.
+        cell = self._clean(lat=40.5, lon=-90.0, drct=180, sknt=30)
+        a = storm_tracks.closest_approach(cell, 41.0, -90.0, NOW)
+        self.assertLess(a["miss_mi"], 0.2)
+        self.assertEqual(a["distance_mi"], 35)        # half a degree of latitude
+        self.assertEqual(a["eta_min"], 58)            # 55.6 km at 0.926 km/min = 60 min, less 2 min scan age
+        self.assertEqual(a["confidence"], "fair")
+        far = self._clean(lat=40.0, lon=-90.0, drct=180, sknt=30)
+        self.assertEqual(storm_tracks.closest_approach(far, 41.0, -90.0, NOW)["confidence"], "low")
+
+    def test_eta_matches_distance_over_speed_minus_scan_age(self):
+        cell = self._clean(lat=40.5, lon=-90.0, drct=180, sknt=60, valid=_iso(-300))
+        a = storm_tracks.closest_approach(cell, 41.0, -90.0, NOW)
+        self.assertEqual(a["eta_min"], 25)            # 55.6 km / 1.852 km/min = 30 min, less 5 min age
+        self.assertEqual(a["confidence"], "fair")
+        self.assertEqual(a["at"], _iso(25 * 60))
+
+    def test_offset_track_reports_the_miss_distance(self):
+        # Same northward motion, but about 0.2 deg of longitude (~10.5 mi) to the west.
+        cell = self._clean(lat=40.5, lon=-90.2, drct=180, sknt=60)
+        a = storm_tracks.closest_approach(cell, 41.0, -90.0, NOW)
+        self.assertAlmostEqual(a["miss_mi"], 10.5, delta=0.3)
+
+    def test_moving_away_too_wide_or_too_far_off_is_none(self):
+        away = self._clean(lat=40.5, lon=-90.0, drct=0, sknt=30)             # heading south
+        wide = self._clean(lat=40.5, lon=-91.0, drct=180, sknt=30)           # ~52 mi to the side
+        slow = self._clean(lat=39.0, lon=-90.0, drct=180, sknt=10)           # ~12 hours out
+        for cell in (away, wide, slow):
+            self.assertIsNone(storm_tracks.closest_approach(cell, 41.0, -90.0, NOW))
+
+    def test_nearest_approach_names_the_closer_location(self):
+        cell = self._clean(lat=40.5, lon=-90.0, drct=180, sknt=60)
+        places = [{"lat": 41.0, "lon": -90.3, "label": "Work"}, {"lat": 41.0, "lon": -90.0, "label": "Home"}]
+        self.assertEqual(storm_tracks.nearest_approach(cell, places, NOW)["location"], "Home")
+        self.assertIsNone(storm_tracks.nearest_approach(cell, [], NOW))
+        self.assertIsNone(storm_tracks.nearest_approach(cell, [{"lat": "x", "lon": None}, "junk"], NOW))
+
+    def test_approaching_cells_ignores_the_map_view_and_sorts_by_hazard_then_time(self):
+        raw = {"features": [
+            _cell(cell_id="F1", lat=39.5, lon=-90.0, drct=180, sknt=60),     # far, on line: ~88 min
+            _cell(cell_id="N1", lat=40.6, lon=-90.05, drct=180, sknt=60),    # near: ~22 min
+            _cell(cell_id="A1", lat=40.6, lon=-90.6, drct=0, sknt=60),       # moving away
+            _cell(cell_id="X1", lat=20.0, lon=-60.0, drct=180, sknt=60),     # nowhere near
+        ]}
+        got = storm_tracks.approaching_cells(raw, HOME, NOW)
+        self.assertEqual([c["id"] for c in got], ["AAA-N1", "AAA-F1"])
+        self.assertEqual(got[0]["approach"]["location"], "Home")
+        self.assertEqual(storm_tracks.approaching_cells(raw, HOME, NOW, limit=1)[0]["id"], "AAA-N1")
+        self.assertEqual(storm_tracks.approaching_cells(raw, [], NOW), [])
+        # A rotating cell leads the list even when an ordinary one arrives sooner.
+        raw["features"].append(_cell(cell_id="R1", lat=39.8, lon=-90.1, drct=180, sknt=60, tvs="TVS"))
+        self.assertEqual([c["id"] for c in storm_tracks.approaching_cells(raw, HOME, NOW)], ["AAA-R1", "AAA-N1", "AAA-F1"])
+
+
 class RouteTests(unittest.IsolatedAsyncioTestCase):
     async def test_returns_cells_for_the_view(self):
         fresh = _cell(valid=datetime.fromtimestamp(time.time() - 60, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
@@ -114,11 +176,26 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
             body = await main.api_storm_tracks(min_lat=42.0, min_lon=-88.0, max_lat=40.0, max_lon=-92.0)
         self.assertTrue(body["available"])
         self.assertEqual([c["id"] for c in body["cells"]], ["AAA-A1"])
+        self.assertIn("approach", body["cells"][0])
+        self.assertIsInstance(body["approaching"], list)
+
+    async def test_lists_cells_approaching_a_monitored_location_even_when_off_screen(self):
+        stamp = datetime.fromtimestamp(time.time() - 60, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        inbound = _cell(cell_id="N1", lat=40.6, lon=-90.0, drct=180, sknt=60, valid=stamp)
+        with (
+            patch("app.main.wc.get_storm_cells_raw", new=AsyncMock(return_value={"features": [inbound]})),
+            patch.object(main, "ALERT_LOCATIONS", HOME),
+        ):
+            body = await main.api_storm_tracks(min_lat=10.0, min_lon=-70.0, max_lat=12.0, max_lon=-68.0)
+        self.assertEqual(body["cells"], [])
+        self.assertEqual([c["id"] for c in body["approaching"]], ["AAA-N1"])
+        self.assertEqual(body["approaching"][0]["approach"]["location"], "Home")
 
     async def test_feed_failure_is_an_empty_overlay_not_an_error(self):
         with patch("app.main.wc.get_storm_cells_raw", new=AsyncMock(side_effect=RuntimeError("upstream down"))):
             body = await main.api_storm_tracks(min_lat=40.0, min_lon=-92.0, max_lat=42.0, max_lon=-88.0)
         self.assertEqual(body["cells"], [])
+        self.assertEqual(body["approaching"], [])
         self.assertFalse(body["available"])
 
     def test_agent_tokens_need_the_weather_scope(self):
