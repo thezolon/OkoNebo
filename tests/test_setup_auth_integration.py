@@ -382,7 +382,7 @@ class SetupAuthIntegrationTests(unittest.TestCase):
 
         async def fake_get_pws_observations(provider: str, station_ids: list[str], api_key: str) -> dict:
             self.assertEqual(provider, "weather.com")
-            self.assertEqual(station_ids, ["KOKPRAGU2", "KOKPRAGU20"])
+            self.assertEqual(station_ids, ["KEXAMPLE2", "KEXAMPLE1"])
             self.assertEqual(api_key, "test-key")
             return {
                 "provider": provider,
@@ -399,7 +399,7 @@ class SetupAuthIntegrationTests(unittest.TestCase):
                     "location": {"home": {"lat": 36.15, "lon": -95.99}, "timezone": "UTC"},
                     "pws": {
                         "provider": "weather.com",
-                        "stations": ["KOKPRAGU2", "KOKPRAGU20"],
+                        "stations": ["KEXAMPLE2", "KEXAMPLE1"],
                         "api_key": "test-key",
                     },
                     "providers": {"pws": {"enabled": True}},
@@ -431,7 +431,7 @@ class SetupAuthIntegrationTests(unittest.TestCase):
 
         async def fake_get_pws_observations(provider: str, station_ids: list[str], api_key: str) -> dict:
             self.assertEqual(provider, "weather.com")
-            self.assertEqual(station_ids, ["KOKPRAGU20", "KOKPRAGU2"])
+            self.assertEqual(station_ids, ["KEXAMPLE1", "KEXAMPLE2"])
             self.assertEqual(api_key, "test-key")
             return {
                 "provider": provider,
@@ -447,7 +447,7 @@ class SetupAuthIntegrationTests(unittest.TestCase):
                     "provider": "pws",
                     "api_key": "test-key",
                     "pws_provider": "weather.com",
-                    "pws_stations": "KOKPRAGU20, KOKPRAGU2",
+                    "pws_stations": "KEXAMPLE1, KEXAMPLE2",
                 },
             )
             self.assertEqual(resp.status_code, 200, resp.text)
@@ -495,7 +495,7 @@ class SetupAuthIntegrationTests(unittest.TestCase):
 
         async def fake_get_pws_observations(provider: str, station_ids: list[str], api_key: str) -> dict:
             self.assertEqual(provider, "weather.com")
-            self.assertEqual(station_ids, ["KOKPRAGU20", "KOKPRAGU2"])
+            self.assertEqual(station_ids, ["KEXAMPLE1", "KEXAMPLE2"])
             self.assertEqual(api_key, "test-key")
             return {
                 "provider": provider,
@@ -512,7 +512,7 @@ class SetupAuthIntegrationTests(unittest.TestCase):
                     "enabled": True,
                     "api_key": "test-key",
                     "pws_provider": "weather.com",
-                    "pws_stations": "KOKPRAGU20, KOKPRAGU2",
+                    "pws_stations": "KEXAMPLE1, KEXAMPLE2",
                 },
             )
             self.assertEqual(resp.status_code, 200, resp.text)

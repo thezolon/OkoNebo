@@ -67,10 +67,12 @@ const cache = {
     currentSources: [],
 };
 
-const PWS_NAMES = {
-    KOKPRAGU20: 'ZNewHouse',
-    KOKPRAGU2: 'ZOldHouse',
-};
+// Display name for a PWS: the provider-reported neighborhood when present, else the station ID.
+// Callers must escape the result before it reaches innerHTML.
+function pwsDisplayName(station) {
+    const hood = String(station?.neighborhood || '').trim();
+    return hood || String(station?.station_id || '');
+}
 
 const TIMEZONE_FALLBACK_OPTIONS = [
     'UTC',
@@ -716,7 +718,7 @@ function buildTimelineEntries() {
         if (!station.obs_time_utc) return;
         entries.push({
             type: 'obs',
-            title: `${PWS_NAMES[station.station_id] || station.station_id} PWS`,
+            title: `${pwsDisplayName(station)} PWS`,
             detail: `${displayTemp(station.temp_f)} · ${displayWind(station.wind_mph)}`,
             timestamp: parseTimestamp(station.obs_time_utc),
         });
@@ -1485,7 +1487,7 @@ function buildCurrentSources() {
     }
 
     pwsStations.forEach((s) => {
-        const stationName = PWS_NAMES[s.station_id] || s.station_id;
+        const stationName = pwsDisplayName(s);
         sources.push({
             key: `pws:${s.station_id}`,
             label: `PWS: ${stationName}`,
@@ -1571,8 +1573,8 @@ function buildCurrentSources() {
             ? (primaryPws?.icon || d.icon || '')
             : (d.icon || primaryPws?.icon || ''),
         station: preferPwsInAuto
-            ? `${PWS_NAMES[primaryPws.station_id] || primaryPws.station_id} (PWS)`
-            : (d.station ? `${d.station} (NWS)` : (primaryPws ? `${PWS_NAMES[primaryPws.station_id] || primaryPws.station_id} (PWS)` : '--')),
+            ? `${pwsDisplayName(primaryPws)} (PWS)`
+            : (d.station ? `${d.station} (NWS)` : (primaryPws ? `${pwsDisplayName(primaryPws)} (PWS)` : '--')),
         timestamp: preferPwsInAuto
             ? firstDefined(primaryPws?.obs_time_utc, d.timestamp)
             : firstDefined(d.timestamp, primaryPws?.obs_time_utc),
@@ -2974,7 +2976,7 @@ async function renderPws(forceFetch = false) {
     cards.innerHTML = '';
 
     pws.stations.forEach((s) => {
-        const stationName = PWS_NAMES[s.station_id] || s.station_id;
+        const stationName = pwsDisplayName(s);
         const tPoints = trendMap.get(s.station_id) || [];
         const temps = tPoints.map((p) => toNumber(p.temp_f)).filter((v) => v != null);
         const press = tPoints.map((p) => toNumber(p.pressure_inhg)).filter((v) => v != null);
