@@ -2831,12 +2831,24 @@ async def api_alerts(
                 (safe_max_lat, safe_max_lon, "Viewport NE"),
             ]
 
-            point_alerts = await asyncio.gather(
+            # Two sources, because neither is enough alone. Point queries find the
+            # zone-based alerts (watches, advisories) at five sample points. A
+            # storm-based warning is a small polygon that can sit between them, so
+            # every polygon alert overlapping the view is added from the area read.
+            *point_alerts, area_alerts = await asyncio.gather(
                 *(wc.get_alerts(lat, lon, USER_AGENT) for lat, lon, _ in sample_points),
+                wc.get_alerts_in_bbox(safe_min_lat, safe_min_lon, safe_max_lat, safe_max_lon, USER_AGENT),
                 return_exceptions=True,
             )
 
             merged: dict[str, dict[str, Any]] = {}
+            if isinstance(area_alerts, Exception):
+                LOGGER.warning(f"In-view polygon alerts unavailable: {redact_text(str(area_alerts))}")
+            else:
+                for alert in area_alerts:
+                    alert_id = str(alert.get("id") or "").strip()
+                    if alert_id:
+                        merged[alert_id] = {**alert, "monitored_locations": ["Viewport Area"]}
             for (_, _, label), alerts_for_point in zip(sample_points, point_alerts):
                 if isinstance(alerts_for_point, Exception):
                     continue

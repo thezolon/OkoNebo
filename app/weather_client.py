@@ -830,31 +830,104 @@ async def get_hourly(lat: float, lon: float, user_agent: str) -> list[dict]:
     return [comfort.annotate_hour(dict(r), lat, lon) for r in rows]
 
 
+def _normalize_alert_feature(f: dict[str, Any]) -> dict[str, Any]:
+    """One NWS alert feature in the shape every alert consumer expects."""
+    return {
+        "id":            f["id"],
+        "event":         f["properties"]["event"],
+        "severity":      f["properties"]["severity"],
+        "urgency":       f["properties"]["urgency"],
+        "certainty":     f["properties"]["certainty"],
+        "headline":      f["properties"].get("headline"),
+        "description":   f["properties"].get("description"),
+        "instruction":   f["properties"].get("instruction"),
+        "sent":          f["properties"]["sent"],
+        "effective":     f["properties"]["effective"],
+        "expires":       f["properties"].get("expires"),
+        "ends":          f["properties"].get("ends"),
+        "areas_affected": f["properties"].get("areaDesc"),
+        "geometry":      f.get("geometry"),
+        "geocode":       f["properties"].get("geocode"),
+    }
+
+
+def _geometry_bounds(geometry: Any) -> tuple[float, float, float, float] | None:
+    """(min_lat, min_lon, max_lat, max_lon) of a GeoJSON geometry, or None."""
+    if not isinstance(geometry, dict):
+        return None
+    lats: list[float] = []
+    lons: list[float] = []
+
+    def walk(node: Any) -> None:
+        if not isinstance(node, (list, tuple)) or not node:
+            return
+        if isinstance(node[0], (int, float)) and len(node) >= 2 and isinstance(node[1], (int, float)):
+            lons.append(float(node[0]))
+            lats.append(float(node[1]))
+            return
+        for child in node:
+            walk(child)
+
+    walk(geometry.get("coordinates"))
+    for part in geometry.get("geometries") or []:
+        bounds = _geometry_bounds(part)
+        if bounds:
+            lats.extend((bounds[0], bounds[2]))
+            lons.extend((bounds[1], bounds[3]))
+    if not lats or not lons:
+        return None
+    return (min(lats), min(lons), max(lats), max(lons))
+
+
+def alert_overlaps_bbox(
+    alert: dict[str, Any], min_lat: float, min_lon: float, max_lat: float, max_lon: float
+) -> bool:
+    """True when the alert's polygon bounds overlap the box. Alerts without a polygon never match."""
+    bounds = _geometry_bounds(alert.get("geometry"))
+    if bounds is None:
+        return False
+    a_min_lat, a_min_lon, a_max_lat, a_max_lon = bounds
+    return not (a_max_lat < min_lat or a_min_lat > max_lat or a_max_lon < min_lon or a_min_lon > max_lon)
+
+
+async def get_alert_polygons(user_agent: str) -> list[dict]:
+    """Every active alert that carries a polygon, nationwide.
+
+    The NWS has no bounding-box query. Point queries find the zone-based alerts
+    (watches, advisories) at the points asked about, but a storm-based warning is
+    a small polygon that can sit between any handful of sample points. Those are
+    the alerts that matter most on a map, they are few (tens, not hundreds), and
+    they all carry geometry -- so one cached nationwide read finds every one.
+    """
+    async def _producer() -> list[dict]:
+        raw = await _get(user_agent, f"{BASE}/alerts/active?status=actual")
+        polygons: list[dict] = []
+        for feature in raw.get("features", []):
+            if not isinstance(feature, dict) or not feature.get("geometry"):
+                continue
+            try:
+                polygons.append(_normalize_alert_feature(feature))
+            except (KeyError, TypeError):
+                continue  # one malformed alert must not hide the rest
+        return polygons
+
+    return await _get_or_refresh_shared("alerts-polygons:us", cache_type="alerts_nws", ttl=60, producer=_producer)
+
+
+async def get_alerts_in_bbox(
+    min_lat: float, min_lon: float, max_lat: float, max_lon: float, user_agent: str
+) -> list[dict]:
+    """Polygon alerts whose bounds overlap the box."""
+    polygons = await get_alert_polygons(user_agent)
+    return [a for a in polygons if alert_overlaps_bbox(a, min_lat, min_lon, max_lat, max_lon)]
+
+
 async def get_alerts(lat: float, lon: float, user_agent: str, *, fresh: bool = False) -> list[dict]:
     key = f"alerts:{lat},{lon}"
 
     async def _producer() -> list[dict]:
         raw = await _get(user_agent, f"{BASE}/alerts/active?point={lat},{lon}")
-        return [
-            {
-                "id":            f["id"],
-                "event":         f["properties"]["event"],
-                "severity":      f["properties"]["severity"],
-                "urgency":       f["properties"]["urgency"],
-                "certainty":     f["properties"]["certainty"],
-                "headline":      f["properties"].get("headline"),
-                "description":   f["properties"].get("description"),
-                "instruction":   f["properties"].get("instruction"),
-                "sent":          f["properties"]["sent"],
-                "effective":     f["properties"]["effective"],
-                "expires":       f["properties"].get("expires"),
-                "ends":          f["properties"].get("ends"),
-                "areas_affected": f["properties"].get("areaDesc"),
-                "geometry":      f.get("geometry"),
-                "geocode":       f["properties"].get("geocode"),
-            }
-            for f in raw.get("features", [])
-        ]
+        return [_normalize_alert_feature(f) for f in raw.get("features", [])]
 
     if fresh:
         return await _fetch_fresh(key, cache_type="alerts_nws", ttl=60, producer=_producer)
