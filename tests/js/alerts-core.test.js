@@ -177,6 +177,9 @@ test('classification helpers', () => {
     assert.strictEqual(OkoAlerts.sevClass(undefined), 'unknown');
     assert.strictEqual(OkoAlerts.bannerTone({ severity: 'Severe', event: 'Odd Event' }), 'warning');
     assert.strictEqual(OkoAlerts.displaySubtype({ event: 'Severe Thunderstorm Warning' }), 'thunderstorm');
+    assert.deepStrictEqual(OkoAlerts.monitoredLocationNames({ monitored_locations: ['Viewport Area', 'Home', 'Viewport Center'] }), ['Home']);
+    assert.deepStrictEqual(OkoAlerts.monitoredLocationNames({ monitored_locations: ['Viewport SW'] }), []);
+    assert.deepStrictEqual(OkoAlerts.monitoredLocationNames({}), []);
     assert.strictEqual(OkoAlerts.affectsMonitoredLocation({ monitored_locations: ['Viewport NE'] }), false);
     assert.strictEqual(OkoAlerts.affectsMonitoredLocation({ monitored_locations: ['Home'] }), true);
     assert.strictEqual(OkoAlerts.bannerLabel({ event: 'Tornado Warning', synthetic: true }, 'warning'),

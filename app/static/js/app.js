@@ -1065,7 +1065,7 @@ function renderAlertPolygons() {
                 expires: alert.expires,
                 instruction: alert.instruction,
                 areas_affected: alert.areas_affected,
-                monitored_locations: alert.monitored_locations || [],
+                monitored_locations: OkoAlerts.monitoredLocationNames(alert),
                 synthetic: !!alert.synthetic,
             },
         }));
@@ -2489,7 +2489,7 @@ function buildAlertCard(alert) {
     card.setAttribute('aria-expanded', 'false');
     card.setAttribute('aria-label', `${alert.event || alert.headline || 'Alert'}. Activate to expand and locate on map.`);
     if (alert.synthetic) card.classList.add('synthetic');
-    const monitoredLocations = Array.isArray(alert.monitored_locations) ? alert.monitored_locations : [];
+    const monitoredLocations = OkoAlerts.monitoredLocationNames(alert);
     card.innerHTML = `
         <div class="alert-event">${escapeHtml(alert.event || alert.headline || 'Alert')}</div>
         <div class="alert-meta">
