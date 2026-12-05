@@ -5,4 +5,4 @@
 # normal case for a self-hosted deployment. It previously fell back to a
 # hardcoded literal that had drifted three releases behind, so the UI reported
 # 1.3.0 on a 1.5.0 install.
-__version__ = "1.5.0"
+__version__ = "1.6.0"
