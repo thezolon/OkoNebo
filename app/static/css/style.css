@@ -719,11 +719,6 @@ html.admin-page body.admin-page {
     display: none;
 }
 
-.debug-btn {
-    min-width: 54px;
-    padding: 4px 8px;
-}
-
 .debug-grid {
     display: grid;
     gap: 6px;
@@ -1110,12 +1105,6 @@ html.admin-page body.admin-page {
 .legend-swatch.statement { background: #5aa7d8; }
 .legend-swatch.outlook { background: #61b39c; }
 
-.timeline-list {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
 .timeline-item {
     border: 1px solid var(--border);
     border-left: 3px solid var(--t3);
@@ -1124,42 +1113,7 @@ html.admin-page body.admin-page {
     padding: 7px 8px;
 }
 
-.timeline-item.refresh { border-left-color: var(--accent); }
-.timeline-item.alert { border-left-color: var(--sev-severe); }
-.timeline-item.obs { border-left-color: var(--ok); }
 .timeline-item.system { border-left-color: #8fd0f0; }
-
-.timeline-top {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 8px;
-}
-
-.timeline-title {
-    font-size: 11px;
-    font-weight: 700;
-    color: var(--t1);
-}
-
-.timeline-time {
-    font-size: 9px;
-    color: var(--t3);
-    white-space: nowrap;
-}
-
-.timeline-detail {
-    margin-top: 3px;
-    font-size: 10px;
-    color: var(--t2);
-    line-height: 1.4;
-}
-
-.timeline-empty {
-    font-size: 11px;
-    color: var(--t3);
-    padding: 4px 0;
-}
 
 /* ── Forecast List ───────────────────────────────────────────────────────── */
 .forecast-list { display: flex; flex-direction: column; gap: 4px; }
@@ -1716,13 +1670,6 @@ html.admin-page body.admin-page {
     font-size: 14px;
   }
 
-  .map-btn.debug-btn {
-    min-width: 60px;
-    height: 32px;
-    padding: 6px 10px;
-    font-size: 11px;
-  }
-
   .panel-sec-hdr {
     gap: 8px;
     flex-wrap: wrap;
@@ -1735,11 +1682,6 @@ html.admin-page body.admin-page {
   .forecast-card {
     min-height: 64px;
   }
-
-  .debug-btn {
-    flex: 1;
-    min-width: 54px;
-  }
 }
 
 /* ── Mobile: Phone portrait optimizations ─────────────────────────────────── */
@@ -1749,13 +1691,6 @@ html.admin-page body.admin-page {
     height: 28px;
     font-size: 12px;
     border-radius: 4px;
-  }
-
-  .map-btn.debug-btn {
-    min-width: 50px;
-    height: 28px;
-    padding: 4px 8px;
-    font-size: 10px;
   }
 
   .panel-sec-hdr {
@@ -1786,10 +1721,6 @@ html.admin-page body.admin-page {
     font-size: 10px;
   }
 
-  .panel-layout-status {
-    font-size: 9px;
-    line-height: 1.3;
-  }
 }
 
 /* A stat tile with nothing behind it. Hidden rather than left showing "--",
@@ -1880,3 +1811,10 @@ html.admin-page body.admin-page {
     text-transform: uppercase;
     letter-spacing: 0.05em;
 }
+
+/* Admin System Status tables */
+.status-table-wrap { overflow-x: auto; }
+.status-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.status-table th, .status-table td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--border); }
+.status-table th { font-size: 9px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--t3); font-weight: 600; }
+.status-list { margin: 4px 0 0; padding-left: 18px; font-size: 11px; color: var(--t2); line-height: 1.5; }

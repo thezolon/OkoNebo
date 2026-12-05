@@ -94,7 +94,6 @@ const STORM_MODE_INTERVAL_MS = 30000;
 const STORM_MODE_DETAIL_REFRESH_MS = 300000;
 const AGE_RENDER_INTERVAL_MS = 30000;
 const REFRESH_JITTER_MAX_RATIO = 0.12;
-const SERVER_DEBUG_REFRESH_MS = 45000;
 const iemState = { times: [] };
 const CURRENT_SOURCE_STORAGE_KEY = 'weatherapp.currentSourceKey';
 const PANEL_COLLAPSE_STORAGE_KEY = 'weatherapp.panelCollapse';
@@ -168,17 +167,10 @@ function registerServiceWorker() {
 }
 
 const runtime = {
-    timelineEvents: [],
     lastStormDetailRefreshAt: 0,
-    serverDebug: null,
-    lastServerDebugAt: 0,
-    observabilityHistory: [],
     firstRunRequired: false,
     authToken: null,
     authUser: null,
-    panelLayoutStatusTimer: null,
-    timelineFilterType: 'all',
-    timelineSearchText: '',
     iconFallbackCount: 0,
     lastIconSourceUrl: '',
     lastIconFailedUrl: '',
@@ -305,47 +297,6 @@ async function togglePushSubscription() {
     }
 }
 
-function normalizePressure(level) {
-    const raw = String(level || 'unknown').toLowerCase();
-    if (raw === 'normal' || raw === 'elevated' || raw === 'high') return raw;
-    return 'unknown';
-}
-
-function pressureScore(level) {
-    const normalized = normalizePressure(level);
-    if (normalized === 'high') return 2;
-    if (normalized === 'elevated') return 1;
-    return 0;
-}
-
-function pressureLabel(level) {
-    const normalized = normalizePressure(level);
-    if (normalized === 'normal') return 'Normal';
-    if (normalized === 'elevated') return 'Elevated';
-    if (normalized === 'high') return 'High';
-    return 'Unknown';
-}
-
-function summarizeGuidance(obs, recommendations) {
-    if (!Array.isArray(recommendations) || recommendations.length === 0) return '--';
-    if (normalizePressure(obs?.retry_pressure) === 'high') return 'High retries: check provider status/credentials and raise pull cycles.';
-    if (normalizePressure(obs?.cache_pressure) === 'high') return 'Low cache efficiency: increase TTL or inspect cache key churn.';
-    if (normalizePressure(obs?.rate_limit_pressure) === 'high') return 'Rate-limit pressure high: reduce bursts and tune client polling.';
-    if (normalizePressure(obs?.cache_pressure) === 'elevated') return 'Cache pressure elevated: confirm lookups are not one-off heavy.';
-    return String(recommendations[0]).replace(/\s+/g, ' ').trim();
-}
-
-function observabilityTrend() {
-    const points = runtime.observabilityHistory;
-    if (points.length < 4) return { label: 'Stable', icon: '→', cls: '' };
-    const recent = points.slice(-3).reduce((sum, item) => sum + item.score, 0) / 3;
-    const prev = points.slice(-6, -3).reduce((sum, item) => sum + item.score, 0) / Math.max(1, points.slice(-6, -3).length);
-    const delta = recent - prev;
-    if (delta > 0.34) return { label: 'Worsening', icon: '↑', cls: 'offline' };
-    if (delta < -0.34) return { label: 'Improving', icon: '↓', cls: 'online' };
-    return { label: 'Stable', icon: '→', cls: '' };
-}
-
 function getStoredAuthToken() {
     try {
         return window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY) || null;
@@ -430,7 +381,7 @@ function applyCollapsed(section, button, collapsed) {
 
 function initCollapsiblePanels() {
     const stateMap = readPanelCollapseState();
-    const panelIds = ['debug-section', 'admin-section', 'viewer-help-section', 'timeline-section'];
+    const panelIds = ['admin-section', 'viewer-help-section'];
 
     panelIds.forEach((panelId) => {
         const section = document.getElementById(panelId);
@@ -448,89 +399,9 @@ function initCollapsiblePanels() {
             applyCollapsed(section, button, next);
             stateMap[panelId] = next;
             writePanelCollapseState(stateMap);
-            updateCompactLayoutButton();
         });
     });
 
-    updateCompactLayoutButton();
-}
-
-function updateCompactLayoutButton() {
-    const btn = document.getElementById('compact-panel-layout-btn');
-    if (!btn) return;
-    const panelIds = ['debug-section', 'admin-section', 'viewer-help-section', 'timeline-section'];
-    const allCollapsed = panelIds.every((panelId) => {
-        const section = document.getElementById(panelId);
-        return !!section && section.classList.contains('collapsed');
-    });
-    btn.textContent = allCollapsed ? 'Expand' : 'Compact';
-    btn.title = allCollapsed ? 'Expand utility panels' : 'Collapse utility panels';
-}
-
-function setPanelLayoutStatus(message, persist = false) {
-    const el = document.getElementById('panel-layout-status');
-    if (!el) return;
-    el.textContent = message;
-    if (runtime.panelLayoutStatusTimer) {
-        clearTimeout(runtime.panelLayoutStatusTimer);
-        runtime.panelLayoutStatusTimer = null;
-    }
-    if (persist) return;
-    runtime.panelLayoutStatusTimer = setTimeout(() => {
-        el.textContent = 'Use Compact to focus map + forecast panels quickly.';
-        runtime.panelLayoutStatusTimer = null;
-    }, 5000);
-}
-
-function isTypingContext(eventTarget) {
-    if (!eventTarget) return false;
-    const tag = String(eventTarget.tagName || '').toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
-    return !!eventTarget.isContentEditable;
-}
-
-function toggleCompactLayout() {
-    const panelIds = ['debug-section', 'admin-section', 'viewer-help-section', 'timeline-section'];
-    const stateMap = readPanelCollapseState();
-    const allCollapsed = panelIds.every((panelId) => {
-        const section = document.getElementById(panelId);
-        return !!section && section.classList.contains('collapsed');
-    });
-
-    panelIds.forEach((panelId) => {
-        const section = document.getElementById(panelId);
-        if (!section) return;
-        const button = section.querySelector('.panel-toggle');
-        const nextCollapsed = !allCollapsed;
-        applyCollapsed(section, button, nextCollapsed);
-        stateMap[panelId] = nextCollapsed;
-    });
-
-    writePanelCollapseState(stateMap);
-    updateCompactLayoutButton();
-    setPanelLayoutStatus(allCollapsed ? 'Layout expanded: utility sections reopened.' : 'Layout compacted: utility sections collapsed.');
-    pushTimelineEvent('system', allCollapsed ? 'Layout expanded' : 'Layout compacted', allCollapsed ? 'Utility sections reopened' : 'Utility sections collapsed for map focus');
-    renderTimeline();
-}
-
-function resetCollapsiblePanels() {
-    const panelIds = ['debug-section', 'admin-section', 'viewer-help-section', 'timeline-section'];
-    const nextState = {};
-
-    panelIds.forEach((panelId) => {
-        const section = document.getElementById(panelId);
-        if (!section) return;
-        const button = section.querySelector('.panel-toggle');
-        const defaultCollapsed = section.getAttribute('data-default-collapsed') === 'true';
-        applyCollapsed(section, button, defaultCollapsed);
-        nextState[panelId] = defaultCollapsed;
-    });
-
-    writePanelCollapseState(nextState);
-    pushTimelineEvent('system', 'Layout reset', 'Right-panel utility sections restored to defaults');
-    renderTimeline();
-    updateCompactLayoutButton();
-    setPanelLayoutStatus('Layout reset to defaults.', true);
 }
 
 // The dashboard's configured timezone (state.timezone, from /config), or the
@@ -690,157 +561,6 @@ function renderSourceAges() {
     refreshAlertStatus(currentAlertSelection());
 }
 
-function pushTimelineEvent(type, title, detail, timestamp = Date.now()) {
-    runtime.timelineEvents.unshift({
-        type,
-        title,
-        detail,
-        timestamp: parseTimestamp(timestamp) || Date.now(),
-    });
-    runtime.timelineEvents = runtime.timelineEvents
-        .sort((a, b) => b.timestamp - a.timestamp)
-        .slice(0, 20);
-}
-
-function buildTimelineEntries() {
-    const entries = [...runtime.timelineEvents];
-
-    if (cache.current?.timestamp) {
-        entries.push({
-            type: 'obs',
-            title: 'NWS observation',
-            detail: `${cache.current.station || 'nearest station'} ${cache.current.description || ''}`.trim(),
-            timestamp: parseTimestamp(cache.current.timestamp),
-        });
-    }
-
-    (cache.pws?.stations || []).forEach((station) => {
-        if (!station.obs_time_utc) return;
-        entries.push({
-            type: 'obs',
-            title: `${pwsDisplayName(station)} PWS`,
-            detail: `${displayTemp(station.temp_f)} · ${displayWind(station.wind_mph)}`,
-            timestamp: parseTimestamp(station.obs_time_utc),
-        });
-    });
-
-    if (cache.owm && cache.owm.available !== false && cache.owm.current?.dt) {
-        entries.push({
-            type: 'obs',
-            title: 'OWM model update',
-            detail: `UV ${cache.owm.current.uvi != null ? Number(cache.owm.current.uvi).toFixed(1) : '--'}`,
-            timestamp: parseTimestamp(cache.owm.current.dt),
-        });
-    }
-
-    currentAlertSelection('all').monitored.forEach((alert) => {
-        const monitored = Array.isArray(alert.monitored_locations) && alert.monitored_locations.length
-            ? ` · ${alert.monitored_locations.join(', ')}`
-            : '';
-        entries.push({
-            type: 'alert',
-            title: alert.event || alert.headline || 'Alert',
-            detail: `${alert.severity || 'Unknown'}${monitored}${alert.synthetic ? ' · test polygon' : ''}`,
-            timestamp: parseTimestamp(alert.effective || alert.sent || alert.expires),
-        });
-    });
-
-    return entries
-        .filter((entry) => entry.timestamp != null)
-        .sort((a, b) => b.timestamp - a.timestamp)
-        .slice(0, 14);
-}
-
-function renderTimeline() {
-    const list = document.getElementById('timeline-list');
-    const meta = document.getElementById('timeline-meta');
-    if (!list || !meta) return;
-
-    const entries = buildTimelineEntries();
-    
-    // Apply filters
-    const filtered = entries.filter((entry) => {
-        // Type filter
-        if (runtime.timelineFilterType !== 'all' && entry.type !== runtime.timelineFilterType) {
-            return false;
-        }
-        
-        // Text search
-        if (runtime.timelineSearchText) {
-            const searchLower = runtime.timelineSearchText.toLowerCase();
-            const titleMatch = entry.title.toLowerCase().includes(searchLower);
-            const detailMatch = entry.detail.toLowerCase().includes(searchLower);
-            if (!titleMatch && !detailMatch) {
-                return false;
-            }
-        }
-        
-        return true;
-    });
-    
-    meta.textContent = filtered.length ? `${filtered.length} events` : 'latest events';
-
-    if (filtered.length === 0) {
-        list.innerHTML = '<div class="timeline-empty">No matching events</div>';
-        return;
-    }
-
-    list.innerHTML = '';
-    filtered.forEach((entry) => {
-        const item = document.createElement('div');
-        item.className = `timeline-item ${entry.type}`;
-        item.innerHTML = `
-            <div class="timeline-top">
-                <div class="timeline-title">${escapeHtml(entry.title)}</div>
-                <div class="timeline-time">${formatTime(entry.timestamp)}</div>
-            </div>
-            <div class="timeline-detail">${escapeHtml(entry.detail || '')}</div>
-        `;
-        list.appendChild(item);
-    });
-}
-
-function setupTimelineFilters() {
-    const searchInput = document.getElementById('timeline-search');
-    const clearBtn = document.getElementById('timeline-clear-filter');
-    const filterBtns = document.querySelectorAll('[id^="timeline-filter-"]');
-
-    if (searchInput) {
-        searchInput.addEventListener('input', (e) => {
-            runtime.timelineSearchText = e.target.value;
-            renderTimeline();
-        });
-    }
-
-    if (clearBtn) {
-        clearBtn.addEventListener('click', () => {
-            runtime.timelineFilterType = 'all';
-            runtime.timelineSearchText = '';
-            if (searchInput) searchInput.value = '';
-            
-            filterBtns.forEach((btn) => {
-                btn.classList.remove('tab-active');
-                if (btn.id === 'timeline-filter-all') {
-                    btn.classList.add('tab-active');
-                }
-            });
-            renderTimeline();
-        });
-    }
-
-    filterBtns.forEach((btn) => {
-        btn.addEventListener('click', () => {
-            const filterType = btn.getAttribute('data-filter');
-            runtime.timelineFilterType = filterType;
-
-            filterBtns.forEach((b) => b.classList.remove('tab-active'));
-            btn.classList.add('tab-active');
-
-            renderTimeline();
-        });
-    });
-}
-
 function updateStormModeUi() {
     const toggle = document.getElementById('storm-mode-toggle');
     const badge = document.getElementById('storm-mode-badge');
@@ -861,11 +581,8 @@ function updateStormModeUi() {
 function startAgeRefreshLoop() {
     if (timerAgeRefresh) clearInterval(timerAgeRefresh);
     timerAgeRefresh = setInterval(() => {
-        refreshServerDebugStats(false);
         renderSourceAges();
-        renderTimeline();
         updateOfflineUI();
-        renderDebugPanel();
     }, AGE_RENDER_INTERVAL_MS);
 }
 
@@ -1899,114 +1616,7 @@ function getDebugStats() {
     return stats;
 }
 
-function formatBytes(bytes) {
-    if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-async function refreshServerDebugStats(force = false) {
-    const now = Date.now();
-    if (!force && runtime.lastServerDebugAt && now - runtime.lastServerDebugAt < SERVER_DEBUG_REFRESH_MS) {
-        return runtime.serverDebug;
-    }
-    try {
-        runtime.serverDebug = await fetchAPIDeduped('/debug');
-        runtime.lastServerDebugAt = now;
-    } catch (err) {
-        // Keep last known value to avoid noisy UI changes when debug fetch fails.
-    }
-    return runtime.serverDebug;
-}
-
-function renderDebugPanel() {
-    const stats = getDebugStats();
-    const networkEl = document.getElementById('debug-network');
-    const lastSyncEl = document.getElementById('debug-last-sync');
-    const refreshEl = document.getElementById('debug-refresh');
-    const requestsEl = document.getElementById('debug-requests');
-    const cacheEl = document.getElementById('debug-cache');
-    const upstreamEl = document.getElementById('debug-upstream');
-    const clientEl = document.getElementById('debug-client');
-    const observabilityEl = document.getElementById('debug-observability');
-    const pressureEl = document.getElementById('debug-pressure');
-    const stabilityEl = document.getElementById('debug-stability');
-    const trendEl = document.getElementById('debug-trend');
-    const guidanceEl = document.getElementById('debug-guidance');
-
-    if (networkEl) {
-        const online = !(state.isOffline || state.browserOffline);
-        networkEl.textContent = online ? 'Online' : 'Offline';
-        networkEl.className = `debug-val ${online ? 'online' : 'offline'}`;
-    }
-    if (lastSyncEl) lastSyncEl.textContent = state.lastSyncTimestamp ? formatAgeShort(state.lastSyncTimestamp) : '--';
-    if (refreshEl) refreshEl.textContent = state.stormMode ? 'Storm / 30s' : `${Math.round(state.refreshIntervalMs / 60000)}m`;
-    if (requestsEl) {
-        const reuses = stats.cacheMetrics.request_reuse || 0;
-        requestsEl.textContent = `${stats.inflightRequests} active / ${reuses} reused`;
-    }
-    if (cacheEl) {
-        const hits = stats.cacheMetrics.cache_hits || 0;
-        const misses = stats.cacheMetrics.cache_misses || 0;
-        cacheEl.textContent = `${formatBytes(stats.cacheSize)} (${hits}/${misses})`;
-    }
-    if (upstreamEl) {
-        const upstream = runtime.serverDebug?.upstream_calls;
-        const total = upstream?.total;
-        const blocked = runtime.serverDebug?.rate_limit?.blocked_total ?? 0;
-        upstreamEl.textContent = Number.isFinite(total) ? `${total} calls / ${blocked} blocked` : '--';
-    }
-    if (clientEl) clientEl.textContent = state.autoRefresh ? 'Auto refresh on' : 'Manual refresh';
-
-    const obs = runtime.serverDebug?.observability;
-    if (observabilityEl) {
-        const overall = String(obs?.overall || '--').toUpperCase();
-        observabilityEl.textContent = overall;
-        observabilityEl.className = `debug-val ${overall === 'DEGRADED' ? 'offline' : 'online'}`;
-    }
-    if (pressureEl) {
-        const retry = normalizePressure(obs?.retry_pressure);
-        const cache = normalizePressure(obs?.cache_pressure);
-        const rate = normalizePressure(obs?.rate_limit_pressure);
-        pressureEl.innerHTML = [
-            `Retry:<span class="pressure-token ${retry}">${pressureLabel(retry)}</span>`,
-            `Cache:<span class="pressure-token ${cache}">${pressureLabel(cache)}</span>`,
-            `Rate:<span class="pressure-token ${rate}">${pressureLabel(rate)}</span>`,
-        ].join(' ');
-
-        const snapshotScore = pressureScore(retry) + pressureScore(cache) + pressureScore(rate);
-        runtime.observabilityHistory.push({ t: Date.now(), score: snapshotScore });
-        if (runtime.observabilityHistory.length > 20) {
-            runtime.observabilityHistory = runtime.observabilityHistory.slice(-20);
-        }
-    }
-    if (stabilityEl) {
-        const stability = String(obs?.stability || 'stable');
-        const flaps = Number(obs?.flaps_10m || 0);
-        const seconds = Number(obs?.seconds_since_last_change || 0);
-        const age = Number.isFinite(seconds) ? `${Math.round(seconds / 60)}m` : '--';
-        const label = stability === 'flapping' ? 'Flapping' : stability === 'watch' ? 'Watch' : 'Stable';
-        stabilityEl.textContent = `${label} (${flaps}/10m, ${age})`;
-        stabilityEl.className = `debug-val ${stability === 'flapping' ? 'offline' : stability === 'stable' ? 'online' : ''}`;
-    }
-    if (trendEl) {
-        const trend = observabilityTrend();
-        trendEl.textContent = `${trend.icon} ${trend.label}`;
-        trendEl.className = `debug-val ${trend.cls}`;
-    }
-    if (guidanceEl) {
-        const recs = Array.isArray(obs?.recommendations) ? obs.recommendations : [];
-        guidanceEl.textContent = summarizeGuidance(obs, recs);
-    }
-
-    if (state.showDebugPanel) {
-        console.log('=== DEBUG STATS ===', stats);
-    }
-}
-
 window.getDebugStats = getDebugStats;
-window.renderDebugPanel = renderDebugPanel;
 
 let lastDebugReportAt = 0;
 let lastDebugReportSignature = '';
@@ -2057,8 +1667,6 @@ async function reportDebugSnapshot(reason = 'manual') {
     } catch (err) {
         // Ignore diagnostics reporting failures.
     }
-
-    renderDebugPanel();
 }
 
 // ============================================================================
@@ -2229,7 +1837,6 @@ function syncAutoStormMode() {
     if (decision.on !== wasOn) {
         // Only the cadence changes here; the heavy refresh runs on its own schedule.
         configureAutoRefresh();
-        pushTimelineEvent('system', 'Storm mode', decision.on ? 'Turned on automatically by the current threat' : 'Turned off: threat has cleared');
     }
 }
 
@@ -2315,7 +1922,6 @@ async function renderHeader(forceFetch = false) {
     const owmAge = document.getElementById('owm-age');
     setElementVisible(owmAge ? owmAge.closest('.source-age-card') : null, owmUiAvailable);
 
-    renderTimeline();
 }
 
 // A tile reading "--" tells you nothing except that the app has a slot for
@@ -2407,7 +2013,6 @@ async function renderCurrent(forceFetch = false) {
 
     renderStormIndex();
     renderSourceAges();
-    renderTimeline();
 }
 
 async function renderMultiCurrent(forceFetch = false) {
@@ -2894,7 +2499,6 @@ async function renderAlerts(forceFetch = false) {
     renderFireOverlay(false).catch(() => {});
     renderStormIndex();
     renderSourceAges();
-    renderTimeline();
     if (fetchError) throw fetchError;
 }
 
@@ -3038,7 +2642,6 @@ async function renderPws(forceFetch = false) {
     }
 
     renderSourceAges();
-    renderTimeline();
 }
 
 async function renderForecast(forceFetch = false) {
@@ -3977,14 +3580,12 @@ async function loadStormMode(forceFetch = false) {
     if (blockingFailures.length === 0) {
         clearError();
         setStatus('Storm mode live', 'ok');
-        pushTimelineEvent('refresh', 'Storm mode refresh', 'Critical feeds refreshed successfully');
         
         // Persist latest good data for offline recovery.
         persistRuntimeCache();
     } else {
         showError(`Storm mode partial failure: ${blockingFailures.join(', ')}`);
         setStatus('Storm mode partial', 'warn');
-        pushTimelineEvent('refresh', 'Storm mode partial', `Issues: ${blockingFailures.join(', ')}`);
     }
 
     // Keep status controls in sync with online/offline state.
@@ -3996,8 +3597,6 @@ async function loadStormMode(forceFetch = false) {
     reportDebugSnapshot('storm-refresh');
 
     renderSourceAges();
-    renderTimeline();
-    renderDebugPanel();
 }
 
 let _refreshGeneration = 0;
@@ -4162,7 +3761,6 @@ async function saveFirstRunSettings() {
         cache.config = null;
         cache.current = null;
         if (statusEl) { statusEl.textContent = 'Saved!'; statusEl.className = 'setup-status ok'; }
-        pushTimelineEvent('system', 'First-run setup complete', 'Dashboard launched with new settings');
         await loadAll(true);
     } catch (err) {
         if (statusEl) { statusEl.textContent = `Save failed: ${err.message}`; statusEl.className = 'setup-status warn'; }
@@ -4326,8 +3924,6 @@ async function saveSetupSettings() {
         runtime.firstRunRequired = false;
         hideFirstRunOverlay();
         await loadAll(true);
-        await refreshServerDebugStats(true);
-        renderDebugPanel();
     } catch (err) {
         setupStatus(`Save failed: ${err.message}`, 'warn');
     } finally {
@@ -4467,26 +4063,18 @@ function setupControls() {
         });
     }
 
-    document.getElementById('debug-report-btn').addEventListener('click', async () => {
-        await reportDebugSnapshot('manual-panel-sync');
-        setStatus('Debug snapshot synced', 'loading');
-    });
-
     document.getElementById('unit-select').addEventListener('change', (e) => {
         state.units = e.target.value;
         renderCurrent(false);
         renderForecast(false);
         renderHourly(false);
         renderOwmDaily(false);
-        renderTimeline();
     });
 
     document.getElementById('auto-refresh-toggle').addEventListener('change', (e) => {
         state.autoRefresh = e.target.checked;
         configureAutoRefresh();
         setStatus(state.autoRefresh ? 'Auto-refresh on' : 'Auto-refresh off', 'loading');
-        pushTimelineEvent('system', 'Auto-refresh changed', state.autoRefresh ? 'Automatic refresh enabled' : 'Automatic refresh disabled');
-        renderTimeline();
     });
 
     document.getElementById('storm-mode-toggle').addEventListener('change', async (e) => {
@@ -4496,8 +4084,6 @@ function setupControls() {
         state.stormMode = e.target.checked;
         updateStormModeUi();
         configureAutoRefresh();
-        pushTimelineEvent('system', 'Storm mode', state.stormMode ? 'Critical feeds now refresh every 30 seconds' : 'Storm mode disabled');
-        renderTimeline();
         if (state.stormMode) {
             await loadStormMode(true);
         }
@@ -4510,7 +4096,6 @@ function setupControls() {
             const minutes = Math.round(state.refreshIntervalMs / 60000);
             setStatus(`Auto-refresh every ${minutes}m`, 'loading');
         }
-        renderTimeline();
     });
 
     document.getElementById('pws-trend-hours').addEventListener('change', async (e) => {
@@ -4732,14 +4317,12 @@ async function loadAll(forceFetch = false) {
         } else {
             setStatus(owmUsable ? 'Live' : 'Live (NWS/PWS)', owmUsable ? 'ok' : 'loading');
         }
-        pushTimelineEvent('refresh', forceFetch ? 'Full refresh' : 'Initial load', owmUsable ? 'All feeds updated' : 'Primary feeds updated');
         
         // Persist latest good data for offline recovery.
         persistRuntimeCache();
     } else {
         showError(`Some sections failed: ${blockingFailures.join(', ')}`);
         setStatus('Partial', 'warn');
-        pushTimelineEvent('refresh', 'Partial refresh', `Issues: ${blockingFailures.join(', ')}`);
     }
 
     // Keep status controls in sync with online/offline state.
@@ -4749,11 +4332,8 @@ async function loadAll(forceFetch = false) {
     logMetric('refresh_cycle', 1, { failures: failures.length, success: failures.length === 0 });
 
     reportDebugSnapshot(forceFetch ? 'full-refresh' : 'initial-load');
-    await refreshServerDebugStats(forceFetch);
 
     renderSourceAges();
-    renderTimeline();
-    renderDebugPanel();
 }
 
 window.addEventListener('DOMContentLoaded', async () => {
@@ -4776,18 +4356,8 @@ window.addEventListener('DOMContentLoaded', async () => {
     setupControls();
     initCollapsiblePanels();
     initChartSeriesToggles();
-    setupTimelineFilters();
-    const compactPanelLayoutBtn = document.getElementById('compact-panel-layout-btn');
-    if (compactPanelLayoutBtn) {
-        compactPanelLayoutBtn.addEventListener('click', toggleCompactLayout);
-    }
-    const resetPanelLayoutBtn = document.getElementById('reset-panel-layout-btn');
-    if (resetPanelLayoutBtn) {
-        resetPanelLayoutBtn.addEventListener('click', resetCollapsiblePanels);
-    }
     updateAlertTestButton();
     updateStormModeUi();
-    await refreshServerDebugStats(true);
 
     try {
         const bootstrap = await fetchAPIDeduped('/bootstrap');
@@ -4804,7 +4374,6 @@ window.addEventListener('DOMContentLoaded', async () => {
 
     renderRuntimeVersion();
 
-    renderDebugPanel();
     startAgeRefreshLoop();
     configureAutoRefresh();
     setInterval(() => {
@@ -4828,17 +4397,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('online', () => {
     runAlertFastLaneTick();
     state.browserOffline = false;
-    pushTimelineEvent('system', 'Network restored', 'Browser reports online');
     updateOfflineUI();
-    renderDebugPanel();
-});
-
-window.addEventListener('keydown', (event) => {
-    if (isTypingContext(event.target)) return;
-    if (event.key === 'C' && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
-        event.preventDefault();
-        toggleCompactLayout();
-    }
 });
 
 // Invalidate Leaflet map size on orientation change / window resize
@@ -4855,12 +4414,9 @@ window.addEventListener('resize', () => {
 
 window.addEventListener('offline', () => {
     state.browserOffline = true;
-    pushTimelineEvent('system', 'Network offline', 'Browser reports offline');
     updateOfflineUI();
-    renderDebugPanel();
 });
 
 setInterval(() => {
     updateOfflineUI();
-    renderDebugPanel();
 }, 30000);

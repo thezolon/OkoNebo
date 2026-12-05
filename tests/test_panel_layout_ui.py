@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""UI behavior tests for collapsible panel layout controls (Compact/Expand/Reset)."""
+"""UI behavior tests for the dashboard's collapsible utility panels."""
 
 from __future__ import annotations
 
@@ -25,43 +25,34 @@ class PanelLayoutUITests(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         html = resp.text
 
-        self.assertIn('id="compact-panel-layout-btn"', html)
-        self.assertIn('id="reset-panel-layout-btn"', html)
-        self.assertIn('id="panel-layout-status"', html)
-        self.assertIn('id="debug-section"', html)
         self.assertIn('id="admin-section"', html)
+        self.assertIn('id="viewer-help-section"', html)
 
-    def test_compact_button_present(self):
-        """Verify Compact button is accessible."""
+    def test_operator_telemetry_panels_removed_from_viewer(self):
+        """System Status and Ops Timeline are operator telemetry and live on the admin page."""
         resp = self.client.get("/")
         self.assertEqual(resp.status_code, 200)
         html = resp.text
-        match = re.search(r'<button[^>]*id="compact-panel-layout-btn"', html, re.IGNORECASE)
-        self.assertIsNotNone(match, "Compact button must exist")
+        for removed in (
+            "debug-section",
+            "timeline-section",
+            "timeline-list",
+            "debug-pressure",
+            "compact-panel-layout-btn",
+            "reset-panel-layout-btn",
+            "panel-layout-status",
+        ):
+            self.assertNotIn(f'id="{removed}"', html, f"{removed} should not be on the viewer")
 
-    def test_layout_status_hint_present(self):
-        """Verify layout status hint renders."""
-        resp = self.client.get("/")
-        self.assertEqual(resp.status_code, 200)
-        html = resp.text
-        self.assertIn('id="panel-layout-status"', html)
-        self.assertIn('Compact', html)
-
-    def test_reset_button_present(self):
-        """Verify Reset Layout button is present."""
-        resp = self.client.get("/")
-        self.assertEqual(resp.status_code, 200)
-        html = resp.text
-        match = re.search(r'<button[^>]*id="reset-panel-layout-btn"', html, re.IGNORECASE)
-        self.assertIsNotNone(match, "Reset Layout button must exist")
-
-    def test_keyboard_shortcut_documented(self):
-        """Verify Shift+C shortcut is documented in help."""
-        resp = self.client.get("/viewer-help.html")
-        self.assertEqual(resp.status_code, 200)
-        html = resp.text
-        self.assertIn('Shift', html)
-        self.assertIn('+C', html)
+    def test_system_status_lives_on_admin_page(self):
+        """The admin page carries the System Status view and the viewer help says so."""
+        admin = self.client.get("/admin.html")
+        self.assertEqual(admin.status_code, 200)
+        for present in ("system-status-section", "sysstatus-refresh-btn", "sysstatus-updated", "sysstatus-error"):
+            self.assertIn(f'id="{present}"', admin.text)
+        help_html = self.client.get("/viewer-help.html").text
+        self.assertIn("Admin page", help_html)
+        self.assertNotIn("Shift+C", help_html)
 
     def test_toggle_buttons_have_aria(self):
         """Verify toggle buttons have aria-expanded attribute."""
@@ -70,8 +61,8 @@ class PanelLayoutUITests(unittest.TestCase):
         html = resp.text
 
         patterns = [
-            r'id="toggle-debug-section"[^>]*aria-expanded="[^"]*"',
             r'id="toggle-admin-section"[^>]*aria-expanded="[^"]*"',
+            r'id="toggle-viewer-help-section"[^>]*aria-expanded="[^"]*"',
         ]
         for pattern in patterns:
             match = re.search(pattern, html, re.IGNORECASE)

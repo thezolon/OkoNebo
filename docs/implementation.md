@@ -142,9 +142,7 @@ Provider capability metadata is exposed via `/api/bootstrap` and used by fronten
 
 - `/api/debug` exposes runtime diagnostics and last client snapshot.
 - `/api/stats` exposes upstream call counters by provider.
-- **UI Event Timeline** records key events (observations, alerts, refreshes, system events) with timestamps.
-- **Timeline Search/Filter** (Shift+F) allows filtering events by category or search text.
-- **Admin Observability Dashboard** displays real-time metrics: request latency, error rates, server connection status, and operational health.
+- **Admin System Status** (`/admin.html`) shows health, retry/cache/rate-limit pressure, flap counts, upstream call totals per provider, provider outcomes, webhook and push delivery counts, uptime, version and the last client snapshot. It reads `/api/debug` and refreshes about every 45 seconds while open. The dashboard no longer renders any of this, but still posts a small client snapshot to `/api/debug/client` on its refresh cycle and every 60 seconds.
 
 ### Support Bundle
 
@@ -167,7 +165,6 @@ For fresh installs with unset location/provider keys, data endpoints may legitim
 ## Mobile, PWA, and Responsive UI
 
 - **Progressive Web App**: `manifest.json` and service worker enable install-to-homescreen and offline last-known-good.
-- **Panel Layout Control**: Compact/Expanded toggle (Shift+C) adapts dashboard to small screens.
 - **Collapsible Panels** reduce visual clutter on mobile while preserving full data access.
 - **Responsive Forecast Grid** adapts column count based on viewport width.
 - **Touch-Optimized Controls** with minimum 44px tap targets for mobile accessibility.

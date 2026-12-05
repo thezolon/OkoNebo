@@ -58,32 +58,26 @@ def main() -> int:
 
     forecast_pos = html.find('id="forecast-section"')
     compare_pos = html.find('id="multi-current-section"')
-    debug_pos = html.find('id="debug-section"')
+    admin_pos = html.find('id="admin-section"')
     pws_pos = html.find('id="pws-section"')
     ensure(forecast_pos != -1, "Missing 7-day forecast section")
     ensure(compare_pos != -1, "Missing location compare section")
     ensure(pws_pos != -1, "Missing PWS section")
-    ensure(debug_pos != -1, "Missing system status section")
-    ensure(forecast_pos < debug_pos, "7-day forecast section must appear before system status")
+    ensure(admin_pos != -1, "Missing admin section")
+    ensure(forecast_pos < admin_pos, "7-day forecast section must appear before the admin section")
     ensure(forecast_pos < compare_pos < pws_pos, "Location compare section must appear between forecast and PWS")
 
     for required_id in [
         "push-toggle-btn",
         "push-status",
-        "compact-panel-layout-btn",
-        "panel-layout-status",
-        "debug-observability",
-        "debug-pressure",
-        "debug-stability",
-        "debug-trend",
-        "debug-guidance",
-        "reset-panel-layout-btn",
-        "toggle-debug-section",
         "toggle-admin-section",
         "toggle-viewer-help-section",
-        "toggle-timeline-section",
     ]:
-        ensure(has_id(html, required_id), f"Missing dashboard debug field id: {required_id}")
+        ensure(has_id(html, required_id), f"Missing dashboard control id: {required_id}")
+
+    # Operator telemetry lives on the admin page, not the viewer.
+    for removed_id in ["debug-section", "timeline-section", "debug-pressure", "timeline-list"]:
+        ensure(not has_id(html, removed_id), f"Operator telemetry id still on the dashboard: {removed_id}")
 
     # Setup/admin controls now live on /admin.html.
     for required_id in [
@@ -98,6 +92,9 @@ def main() -> int:
         "obs-stale",
         "obs-actions",
         "obs-history",
+        "system-status-section",
+        "sysstatus-refresh-btn",
+        "sysstatus-updated",
         "setup-map-provider",
         "setup-home-lat",
         "setup-home-lon",
