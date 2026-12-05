@@ -8,6 +8,7 @@ import logging
 import math
 import os
 import random
+import re
 from pathlib import Path
 import time
 from datetime import datetime, timedelta, timezone
@@ -606,6 +607,39 @@ async def get_current_history(lat: float, lon: float, hours: int = 6) -> dict[st
 # Point resolution (cached 24 h)
 # ---------------------------------------------------------------------------
 
+NWS_MAX_STATIONS = 4  # nearest-first stations kept per resolved point
+NWS_STALE_OBS_SECONDS = 45 * 60  # a station normally reports every ~20 minutes
+NWS_FALLBACK_ATTEMPTS = 2  # extra stations tried when the nearest one is stale
+
+
+def _station_urls(point: dict) -> list[tuple[str, str]]:
+    """Return (station_id, observations/latest url) pairs, nearest first.
+
+    Points cached before station_ids existed only carry station_url, so that
+    single station is treated as the whole list.
+    """
+    ids = [str(i) for i in (point.get("station_ids") or []) if re.fullmatch(r"[A-Za-z0-9]{3,8}", str(i))]
+    if not ids:
+        first = str(point["station_url"]).rsplit("/observations/latest", 1)[0].rsplit("/", 1)[-1]
+        return [(first, point["station_url"])]
+    return [(i, f"{BASE}/stations/{i}/observations/latest") for i in ids]
+
+
+def _nws_obs_is_stale(raw: Any) -> bool:
+    """True when an observation is too old, has no usable timestamp, or lacks a temperature."""
+    try:
+        props = raw["properties"]
+        ts = datetime.fromisoformat(str(props.get("timestamp")).replace("Z", "+00:00"))
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        temp = props.get("temperature")
+        if not isinstance(temp, dict) or temp.get("value") is None:
+            return True
+        return (time.time() - ts.timestamp()) > NWS_STALE_OBS_SECONDS
+    except Exception:
+        return True
+
+
 async def _resolve_point(lat: float, lon: float, user_agent: str) -> dict:
     key = f"point:{lat},{lon}"
     async def _producer() -> dict:
@@ -614,12 +648,22 @@ async def _resolve_point(lat: float, lon: float, user_agent: str) -> dict:
         station_data = await _get(user_agent, props["observationStations"])
         if not station_data.get("features"):
             raise RuntimeError("NWS: no observation stations found for this point")
-        station_id = station_data["features"][0]["properties"]["stationIdentifier"]
+        station_ids = [
+            str(f["properties"]["stationIdentifier"])
+            for f in station_data["features"]
+            if isinstance(f, dict)
+            # The id is placed in a request path, so accept only the plain form.
+            and re.fullmatch(r"[A-Za-z0-9]{3,8}", str((f.get("properties") or {}).get("stationIdentifier") or ""))
+        ][:NWS_MAX_STATIONS]
+        if not station_ids:
+            raise RuntimeError("NWS: no observation stations found for this point")
+        station_id = station_ids[0]
         station_url = f"{BASE}/stations/{station_id}/observations/latest"
         return {
             "forecast_url": props["forecast"],
             "forecast_hourly_url": props["forecastHourly"],
             "station_url": station_url,
+            "station_ids": station_ids,
             "grid_id": props["gridId"],
             "grid_x": props["gridX"],
             "grid_y": props["gridY"],
@@ -637,7 +681,20 @@ async def get_current(lat: float, lon: float, user_agent: str) -> dict:
 
     async def _producer() -> dict:
         point = await _resolve_point(lat, lon, user_agent)
-        raw = await _get(user_agent, point["station_url"])
+        stations = _station_urls(point)
+        raw = await _get(user_agent, stations[0][1])
+        used_id = stations[0][0]
+        fallback = False
+        if _nws_obs_is_stale(raw):
+            # Nearest station is lagging: try the next ones, only in this case.
+            for sid, surl in stations[1 : 1 + NWS_FALLBACK_ATTEMPTS]:
+                try:
+                    cand = await _get(user_agent, surl)
+                except Exception:
+                    continue
+                if not _nws_obs_is_stale(cand):
+                    raw, used_id, fallback = cand, sid, True
+                    break
         props = raw["properties"]
 
         def _val(obj):
@@ -650,8 +707,8 @@ async def get_current(lat: float, lon: float, user_agent: str) -> dict:
         dewpoint_c = _val(props.get("dewpoint"))
         feels_c   = _val(props.get("windChill")) or _val(props.get("heatIndex")) or temp_c
 
-        return {
-            "station":        props.get("station", "").split("/")[-1],
+        result = {
+            "station":        (props.get("station") or "").split("/")[-1] or used_id,
             "timestamp":      props.get("timestamp"),
             "description":    props.get("textDescription"),
             "icon":           props.get("icon"),
@@ -677,6 +734,10 @@ async def get_current(lat: float, lon: float, user_agent: str) -> dict:
                 for cl in props.get("cloudLayers", [])
             ],
         }
+        if fallback:
+            result["station_fallback"] = True
+            result["nearest_station_id"] = stations[0][0]
+        return result
 
     return await _get_or_refresh_shared(key, cache_type="current_nws", ttl=300, producer=_producer)
 
