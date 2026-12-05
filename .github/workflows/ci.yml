@@ -80,6 +80,11 @@ jobs:
       - name: Unit tests
         run: python -m unittest discover -s tests -p "test_*.py" -v
 
+      - name: Type check (mypy)
+        run: |
+          pip install mypy==2.4.1 types-PyYAML
+          mypy app
+
       - name: Frontend unit tests (node)
         run: |
           node --check app/static/js/app.js

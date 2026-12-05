@@ -11,6 +11,7 @@ Serves:
 from pathlib import Path
 from collections import defaultdict, deque
 from datetime import datetime
+from functools import partial
 import asyncio
 import base64
 import contextvars
@@ -21,8 +22,9 @@ import logging
 import os
 import re
 import secrets
+import sys
 import time
-from typing import Any, Awaitable, Callable, Literal
+from typing import Any, Awaitable, Callable, Literal, cast
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, available_timezones
 
@@ -48,7 +50,7 @@ from app.secure_settings import SecureSettingsStore
 try:
     from dotenv import load_dotenv
 except Exception:  # pragma: no cover - optional dependency in older installs
-    load_dotenv = None
+    load_dotenv = None  # type: ignore[assignment]  # optional dependency fallback
 
 # ---------------------------------------------------------------------------
 # Load config
@@ -96,7 +98,7 @@ def _load_config_file() -> dict[str, Any]:
 
 
 _cfg = _load_config_file()
-_cfg_lock: asyncio.Lock | None = None
+_cfg_lock: asyncio.Lock  # assigned below, once the app wiring is set up
 
 PROVIDER_IDS = [
     "nws",
@@ -390,6 +392,28 @@ def _upsert_env_user_into(users: list[dict[str, Any]], role: str, username: str,
     match["role"] = role
     match["password_hash"] = _hash_password(password)
     match.pop("password", None)
+
+
+# Runtime settings: assigned by _apply_config (called once at import, below, and
+# again on settings changes). Declared here so type checkers can see them.
+LAT: float = 0.0
+LON: float = 0.0
+LABEL: str = ""
+TIMEZONE: str = "UTC"
+USER_AGENT: str = ""
+OWM_KEY: str = ""
+PWS_PROVIDER: str = ""
+PWS_KEY: str = ""
+PWS_STATIONS: list[Any] = []
+ALERT_LOCATIONS: list[dict[str, Any]] = []
+AUTH_ENABLED: bool = False
+AUTH_REQUIRE_VIEWER_LOGIN: bool = False
+AUTH_USERS: list[dict[str, Any]] = []
+AUTH_TOKEN_SECRET: str = ""
+PROVIDERS: dict[str, dict[str, Any]] = {}
+FIRST_RUN_COMPLETE: bool = False
+MAP_PROVIDER: str = ""
+PROVIDER_PULL_CYCLES: dict[str, int] = {}
 
 
 def _apply_config(cfg: dict[str, Any]) -> None:
@@ -1776,7 +1800,7 @@ async def api_auth_config():
     description="Login with username/password and receive bearer token.",
     tags=["Auth"],
 )
-async def api_auth_login(payload: dict[str, Any] = Body(...), request: Request = None):
+async def api_auth_login(payload: dict[str, Any] = Body(...), request: Request = None):  # type: ignore[assignment]  # FastAPI injects Request; Optional would be read as a query param
     if not AUTH_ENABLED:
         raise HTTPException(status_code=400, detail="Authentication is disabled")
 
@@ -2056,7 +2080,7 @@ def _request_is_admin(request: Request) -> bool:
     if not AUTH_ENABLED:
         return True
     identity = _request_identity(request)
-    return bool(identity) and identity.get("role") == "admin"
+    return identity is not None and identity.get("role") == "admin"
 
 
 def _require_admin_identity(request: Request) -> dict[str, Any]:
@@ -2397,15 +2421,15 @@ def _provider_candidates(
         if not PROVIDERS.get(pid, {}).get("enabled"):
             continue
         if pid == "nws":
-            nws_fetch = {"current": wc.get_current, "forecast": wc.get_forecast, "hourly": wc.get_hourly}[capability]
-            candidates.append((pid, lambda f=nws_fetch: f(lat, lon, USER_AGENT)))
+            nws_fetch: Callable[[float, float, str], Awaitable[Any]] = {"current": wc.get_current, "forecast": wc.get_forecast, "hourly": wc.get_hourly}[capability]
+            candidates.append((pid, partial(nws_fetch, lat, lon, USER_AGENT)))
             continue
         key = _provider_api_key(pid)
         if not key:
             continue
         if pid == "meteomatics" and ":" not in key:
             continue  # Meteomatics credentials are "user:password".
-        keyed_fetch = {
+        keyed_fetch: Callable[[float, float, str], Awaitable[Any]] = {
             ("weatherapi", "current"): wc.get_weatherapi_current,
             ("weatherapi", "forecast"): wc.get_weatherapi_forecast,
             ("weatherapi", "hourly"): wc.get_weatherapi_hourly,
@@ -2417,7 +2441,7 @@ def _provider_candidates(
             ("visualcrossing", "hourly"): wc.get_visualcrossing_hourly,
             ("meteomatics", "current"): wc.get_meteomatics_current,
         }[(pid, capability)]
-        candidates.append((pid, lambda f=keyed_fetch, k=key: f(lat, lon, k)))
+        candidates.append((pid, partial(keyed_fetch, lat, lon, key)))
     return candidates
 
 
@@ -2457,8 +2481,8 @@ async def api_current_multi():
     async def _fetch_location(index: int, location: dict[str, Any]) -> dict[str, Any]:
         label = str(location.get("label") or ("Home" if index == 0 else f"Location {index + 1}"))
         try:
-            loc_lat = float(location.get("lat"))
-            loc_lon = float(location.get("lon"))
+            loc_lat = float(location["lat"])
+            loc_lon = float(location["lon"])
         except Exception:
             return {
                 "label": label,
@@ -2564,8 +2588,9 @@ async def api_history(hours: int = Query(default=6, ge=1, le=720)):
         "Weather Service product. Every response states its basis."
     ),
     tags=["Weather"],
+    response_model=None,  # keep the response untyped: the -> Any annotation is for mypy only
 )
-async def api_storm_index():
+async def api_storm_index() -> Any:
     try:
         current = await _current_payload_for_location(LAT, LON)
     except Exception:
@@ -2739,8 +2764,9 @@ async def api_aqi():
         "with availability/error flags for automation stability."
     ),
     tags=["Integrations"],
+    response_model=None,  # keep the response untyped: the -> Any annotation is for mypy only
 )
-async def api_ha_sensor():
+async def api_ha_sensor() -> Any:
     current: dict[str, Any] = {}
     alerts: list[dict[str, Any]] = []
     aqi_payload: dict[str, Any] = {}
@@ -2814,8 +2840,9 @@ async def api_ha_sensor():
         "integration stability."
     ),
     tags=["Integrations"],
+    response_model=None,  # keep the response untyped: the -> Any annotation is for mypy only
 )
-async def api_ha_weather():
+async def api_ha_weather() -> Any:
     current: dict[str, Any] = {}
     forecast: list[dict[str, Any]] = []
     errors: dict[str, Any] = {}
@@ -2900,8 +2927,7 @@ async def api_alerts(
     max_lon: float | None = Query(default=None, ge=-180, le=180),
 ):
     try:
-        has_bbox = all(v is not None for v in (min_lat, min_lon, max_lat, max_lon))
-        if has_bbox:
+        if min_lat is not None and min_lon is not None and max_lat is not None and max_lon is not None:
             safe_min_lat = max(-90.0, min(90.0, float(min_lat)))
             safe_max_lat = max(-90.0, min(90.0, float(max_lat)))
             safe_min_lon = max(-180.0, min(180.0, float(min_lon)))
@@ -2932,17 +2958,17 @@ async def api_alerts(
             )
 
             merged: dict[str, dict[str, Any]] = {}
-            if isinstance(area_alerts, Exception):
+            if isinstance(area_alerts, BaseException):
                 LOGGER.warning(f"In-view polygon alerts unavailable: {redact_text(str(area_alerts))}")
             else:
-                for alert in area_alerts:
+                for alert in cast(list[dict[Any, Any]], area_alerts):
                     alert_id = str(alert.get("id") or "").strip()
                     if alert_id:
                         merged[alert_id] = {**alert, "monitored_locations": ["Viewport Area"]}
             for (_, _, label), alerts_for_point in zip(sample_points, point_alerts):
-                if isinstance(alerts_for_point, Exception):
+                if isinstance(alerts_for_point, BaseException):
                     continue
-                for alert in alerts_for_point:
+                for alert in cast(list[dict[Any, Any]], alerts_for_point):
                     alert_id = str(alert.get("id") or "").strip()
                     if not alert_id:
                         continue
@@ -3071,8 +3097,7 @@ async def api_firewatch(
     max_lon: float | None = Query(default=None, ge=-180, le=180),
 ):
     try:
-        has_bbox = all(v is not None for v in (min_lat, min_lon, max_lat, max_lon))
-        if has_bbox:
+        if min_lat is not None and min_lon is not None and max_lat is not None and max_lon is not None:
             return await wc.get_fire_incidents_bbox(
                 float(min_lat),
                 float(min_lon),
@@ -3337,7 +3362,7 @@ def _support_bundle_payload() -> dict[str, Any]:
             "uptime_seconds": int(time.time()) - SERVER_STARTED_AT,
         },
         "system": {
-            "python_version": os.sys.version.split()[0],
+            "python_version": sys.version.split()[0],
             "auth_enabled": AUTH_ENABLED,
             "viewer_login_required": AUTH_REQUIRE_VIEWER_LOGIN,
             "first_run_complete": FIRST_RUN_COMPLETE,
@@ -3500,8 +3525,8 @@ def _apply_location_payload(payload: dict[str, Any], cfg: dict[str, Any]) -> Non
     alert_locations = [{"lat": home_lat, "lon": home_lon, "label": home_label}]
     if isinstance(work, dict) and work.get("lat") not in (None, "") and work.get("lon") not in (None, ""):
         try:
-            work_lat = float(work.get("lat"))
-            work_lon = float(work.get("lon"))
+            work_lat = float(work["lat"])
+            work_lon = float(work["lon"])
         except Exception as exc:
             raise HTTPException(status_code=400, detail="Work location lat/lon must be numeric") from exc
         if not (-90.0 <= work_lat <= 90.0 and -180.0 <= work_lon <= 180.0):
@@ -3727,7 +3752,7 @@ async def api_settings_post(payload: dict[str, Any] = Body(...)):
     description="Tests whether a provider API is working with the configured API key and location.",
     tags=["Weather"],
 )
-async def api_test_provider(provider: str = Query("nws"), api_key: str | None = Query(None), request: Request = None):
+async def api_test_provider(provider: str = Query("nws"), api_key: str | None = Query(None), request: Request = None):  # type: ignore[assignment]  # FastAPI injects Request; Optional would be read as a query param
     if not AUTH_ENABLED:
         pass  # Allow in local mode
     elif request:
@@ -3933,8 +3958,9 @@ def _resolve_admin_doc_path(doc_path: str) -> tuple[str, Path]:
     summary="Admin documentation index",
     description="Lists markdown documents available for admin in-app viewing.",
     tags=["Config"],
+    response_model=None,  # keep the response untyped: the -> Any annotation is for mypy only
 )
-async def api_admin_docs_index():
+async def api_admin_docs_index() -> Any:
     docs: list[dict[str, str]] = []
 
     for name in sorted(_DOCS_ALLOWED_ROOT_FILES):
