@@ -679,7 +679,8 @@ def _threat_watch_interval_seconds() -> int:
 async def _run_threat_watch_cycle() -> None:
     """One poll: fetch alerts, then notify. Never raises, so the loop survives upstream trouble."""
     try:
-        alerts = await wc.get_alerts_multi(ALERT_LOCATIONS, USER_AGENT)
+        # fresh=True: a watcher must see this minute's alerts, not the cached copy.
+        alerts = await wc.get_alerts_multi(ALERT_LOCATIONS, USER_AGENT, fresh=True)
         await _check_threat_transition_and_fire_webhooks(alerts)
     except Exception as exc:
         LOGGER.warning(f"Threat watch cycle failed: {redact_text(str(exc))}")
