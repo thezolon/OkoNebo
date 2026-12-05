@@ -576,7 +576,8 @@ async def get_current_history(lat: float, lon: float, hours: int = 6) -> dict[st
 
     normalized: list[dict[str, Any]] = []
     for item in points:
-        data = item.get("data") if isinstance(item.get("data"), dict) else {}
+        raw_data = item.get("data")
+        data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
         key = str(item.get("key") or "")
         normalized.append(
             {
@@ -1024,7 +1025,7 @@ async def get_alerts_multi(locations: list[dict], user_agent: str, *, fresh: boo
     fresh=True bypasses the cache for this call and for each per-location fetch,
     and is the only path that moves get_alerts_fetched_at().
     """
-    normalized_locations = [
+    normalized_locations: list[dict[str, Any]] = [
         {
             "lat": float(loc["lat"]),
             "lon": float(loc["lon"]),
@@ -1363,7 +1364,7 @@ async def get_fire_incidents_multi(
     radius_miles: int = 250,
     max_results: int = 30,
 ) -> dict[str, Any]:
-    normalized_locations = [
+    normalized_locations: list[dict[str, Any]] = [
         {
             "lat": float(loc["lat"]),
             "lon": float(loc["lon"]),

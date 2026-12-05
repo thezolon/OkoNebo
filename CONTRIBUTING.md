@@ -72,6 +72,15 @@ bash scripts/test_harness.sh
 HARNESS_SKIP_DOCKER=1 bash scripts/test_harness.sh
 ```
 
+### Type checking
+
+CI runs mypy over `app/` and requires zero errors (config in `mypy.ini`):
+
+```bash
+pip install mypy==2.4.1
+mypy app
+```
+
 All PRs are gated on CI (`.github/workflows/ci.yml`). Failing checks block merge.
 
 ## Documentation Maintenance
