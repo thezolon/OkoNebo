@@ -20,7 +20,7 @@ This project is also a personal demonstration of AI-assisted software developmen
 - **Optional authentication** - JWT-based login with admin and viewer roles; login rate limiting (10 attempts / 5 min / IP); token revocation on logout; auth token persisted across restarts
 - **In-app Setup panel** - edit location, timezone, providers (with per-provider pull cycles), authentication, and manage AI agent tokens without restarting; unsaved changes detection with Ctrl+S save shortcut
 - **Offline-aware UI** - persistent browser cache, last-known-good state, visible diagnostics; PWA-installable with SW update notification
-- **Responsive design** - compact/expanded panel layouts, touch-optimized mobile UX, orientation-aware rendering (Shift+C to toggle layout)
+- **Responsive design** - collapsible panels, touch-optimized mobile UX, orientation-aware rendering
 - **Hourly chart** - 48-hour temperature and precipitation chart with day-boundary markers and live "Now" line
 - **Event timeline** - searchable/filterable event log with category filters (Observations, Alerts, Refreshes, System events)
 - **Admin observability** - real-time request/response metrics, error tracking, server connection monitoring, and operational health dashboard

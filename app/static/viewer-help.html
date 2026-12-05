@@ -45,10 +45,7 @@
                 <div class="panel-sec-hdr"><h3>Right Panel: Planning + Diagnostics</h3></div>
                 <ul>
                     <li>7-Day Forecast is pinned at the top for daily planning.</li>
-                    <li>System Status shows sync timing, request counts, cache state, and upstream status.</li>
-                    <li>Compact collapses utility sections for map focus; Expand reopens them.</li>
-                    <li>Reset Layout restores default open/collapsed panel states.</li>
-                    <li>Ops Timeline summarizes recent observations, alerts, and system events.</li>
+                    <li>Server health, retry and cache pressure, and upstream call counts are operator telemetry. They live on the <a href="/admin.html">Admin page</a> under System Status, not on the dashboard.</li>
                     <li>PWS Pair appears when configured and compares station conditions/trends.</li>
                 </ul>
             </section>
@@ -60,14 +57,13 @@
                     <li>Full auto-refresh: keep data updating continuously.</li>
                     <li>Storm mode: higher refresh cadence during active weather windows.</li>
                     <li>Refresh Now: immediate pull of current feeds.</li>
-                    <li>Keyboard shortcut: Shift+C toggles Compact/Expand when not typing in a field.</li>
                 </ul>
             </section>
 
             <section class="panel-sec">
                 <div class="panel-sec-hdr"><h3>What To Do If Data Looks Stale</h3></div>
                 <ul>
-                    <li>Check source dots and System Status to confirm upstream availability.</li>
+                    <li>Check the source dots and their age badges to see which feed is behind. The operator can see provider health under System Status on the Admin page.</li>
                     <li>Use Refresh Now once to force a new fetch cycle.</li>
                     <li>If all providers are down, weather endpoints may return temporary 502 until fallback succeeds.</li>
                 </ul>

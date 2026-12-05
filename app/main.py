@@ -3126,6 +3126,11 @@ async def api_debug():
         "pws_icon_diagnostics": pws_icon_diagnostics,
         "observability": observability,
         "provider_outcomes": dict(_PROVIDER_OUTCOMES),
+        "delivery": {
+            "webhook": dict(_WEBHOOK_DELIVERY_STATS),
+            "push": dict(_PUSH_DELIVERY_STATS),
+        },
+        "version": APP_VERSION,
         "client": client_snapshot,
         "client_updated_at": DEBUG_STATE["last_client_update"],
     }
