@@ -611,6 +611,8 @@ async def get_current_history(lat: float, lon: float, hours: int = 6) -> dict[st
 NWS_MAX_STATIONS = 4  # nearest-first stations kept per resolved point
 NWS_STALE_OBS_SECONDS = 45 * 60  # a station normally reports every ~20 minutes
 NWS_FALLBACK_ATTEMPTS = 2  # extra stations tried when the nearest one is stale
+NWS_RECENT_OBS_LIMIT = 6  # earlier reports read from the nearest station as a last resort
+NWS_MAX_OBS_AGE_SECONDS = 2 * 60 * 60  # older than this is not shown as "current"
 
 
 def _station_urls(point: dict) -> list[tuple[str, str]]:
@@ -641,8 +643,37 @@ def _nws_obs_is_stale(raw: Any) -> bool:
         return True
 
 
+def _nws_obs_time(raw: Any) -> float | None:
+    """Epoch seconds of an observation that carries a temperature, else None."""
+    try:
+        props = raw["properties"]
+        temp = props.get("temperature")
+        if not isinstance(temp, dict) or temp.get("value") is None:
+            return None
+        ts = datetime.fromisoformat(str(props.get("timestamp")).replace("Z", "+00:00"))
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        return ts.timestamp()
+    except Exception:
+        return None
+
+
+def _newest_usable_obs(candidates: list[tuple[str, Any]]) -> tuple[str, Any] | None:
+    """The most recent (station_id, observation) that has a temperature and is not too old."""
+    best: tuple[float, str, Any] | None = None
+    for sid, raw in candidates:
+        when = _nws_obs_time(raw)
+        if when is None or (time.time() - when) > NWS_MAX_OBS_AGE_SECONDS:
+            continue
+        if best is None or when > best[0]:
+            best = (when, sid, raw)
+    return (best[1], best[2]) if best else None
+
+
 async def _resolve_point(lat: float, lon: float, user_agent: str) -> dict:
-    key = f"point:{lat},{lon}"
+    # "v2": points cached before the station list existed held one station only,
+    # which left the fallback below with nothing to fall back to for a day.
+    key = f"point:v2:{lat},{lon}"
     async def _producer() -> dict:
         data = await _get(user_agent, f"{BASE}/points/{lat},{lon}")
         props = data["properties"]
@@ -688,14 +719,36 @@ async def get_current(lat: float, lon: float, user_agent: str) -> dict:
         fallback = False
         if _nws_obs_is_stale(raw):
             # Nearest station is lagging: try the next ones, only in this case.
+            seen: list[tuple[str, Any]] = [(used_id, raw)]
+            found = False
             for sid, surl in stations[1 : 1 + NWS_FALLBACK_ATTEMPTS]:
                 try:
                     cand = await _get(user_agent, surl)
                 except Exception:
                     continue
                 if not _nws_obs_is_stale(cand):
-                    raw, used_id, fallback = cand, sid, True
+                    raw, used_id, fallback, found = cand, sid, True, True
                     break
+                seen.append((sid, cand))
+            if not found:
+                # No station has a fresh, complete report. A station in a storm
+                # often sends a partial one (visibility only, no temperature);
+                # its report from twenty minutes earlier is the better answer,
+                # and so is a neighbour's slightly old one. Never show blanks
+                # while a real reading from the last two hours exists.
+                try:
+                    recent = await _get(
+                        user_agent,
+                        f"{BASE}/stations/{stations[0][0]}/observations?limit={NWS_RECENT_OBS_LIMIT}",
+                    )
+                    features = recent.get("features") if isinstance(recent, dict) else None
+                    seen.extend((stations[0][0], f) for f in (features or []) if isinstance(f, dict))
+                except Exception:
+                    pass
+                newest = _newest_usable_obs(seen)
+                if newest is not None:
+                    used_id, raw = newest
+                    fallback = used_id != stations[0][0]
         props = raw["properties"]
 
         def _val(obj):
