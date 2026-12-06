@@ -78,7 +78,8 @@ class NwsStationFallbackTests(unittest.TestCase):
 
     def test_all_stale_returns_nearest(self):
         res, calls = self._run(POINT_NEW, {u: _obs(s, 90) for s, u in ((s, _url(s)) for s in ("KAAA", "KBBB", "KCCC"))})
-        self.assertEqual(len(calls), 3)  # nearest + at most 2 extras
+        # nearest + at most 2 extras + one look at the nearest station's earlier reports
+        self.assertEqual(len(calls), 4)
         self.assertEqual(res["station"], "KAAA")
         self.assertNotIn("station_fallback", res)
 
@@ -94,7 +95,7 @@ class NwsStationFallbackTests(unittest.TestCase):
 
     def test_old_cached_point_shape_without_list(self):
         res, calls = self._run(POINT_OLD, {_url("KAAA"): _obs("KAAA", 120)})
-        self.assertEqual(calls, [_url("KAAA")])
+        self.assertEqual(calls, [_url("KAAA"), _recent_url("KAAA")])
         self.assertEqual(res["station"], "KAAA")
         self.assertNotIn("station_fallback", res)
 
@@ -122,6 +123,70 @@ class NwsStationFallbackTests(unittest.TestCase):
         res = asyncio.run(scenario())
         self.assertEqual(res["station_ids"], ["KAAA", "KBBB", "KCCC", "KDDD"])
         self.assertEqual(res["station_url"], _url("KAAA"))
+
+
+
+def _recent_url(station: str) -> str:
+    return f"{BASE}/stations/{station}/observations?limit={wc.NWS_RECENT_OBS_LIMIT}"
+
+
+class NwsPartialObservationTests(unittest.TestCase):
+    """A station that sends a report without a temperature must not blank the dashboard."""
+
+    setUp = NwsStationFallbackTests.setUp
+    _restore = NwsStationFallbackTests._restore
+    _run = NwsStationFallbackTests._run
+
+    def test_partial_latest_uses_the_stations_previous_report(self):
+        res, calls = self._run(POINT_OLD, {
+            _url("KAAA"): _obs("KAAA", 5, temp_c=None),
+            _recent_url("KAAA"): {"features": [_obs("KAAA", 5, temp_c=None), _obs("KAAA", 25, temp_c=18.0)]},
+        })
+        self.assertEqual(calls, [_url("KAAA"), _recent_url("KAAA")])
+        self.assertEqual(res["temp_f"], 64.4)
+        self.assertEqual(res["station"], "KAAA")
+        self.assertNotIn("station_fallback", res)
+
+    def test_newest_usable_reading_wins_across_stations(self):
+        res, _ = self._run(POINT_NEW, {
+            _url("KAAA"): _obs("KAAA", 5, temp_c=None),
+            _url("KBBB"): _obs("KBBB", 50, temp_c=10.0),
+            _url("KCCC"): _obs("KCCC", 70, temp_c=11.0),
+            _recent_url("KAAA"): {"features": [_obs("KAAA", 65, temp_c=18.0)]},
+        })
+        self.assertEqual(res["station"], "KBBB")
+        self.assertEqual(res["temp_f"], 50.0)
+        self.assertTrue(res["station_fallback"])
+        self.assertEqual(res["nearest_station_id"], "KAAA")
+
+    def test_readings_older_than_the_limit_are_not_used(self):
+        res, _ = self._run(POINT_OLD, {
+            _url("KAAA"): _obs("KAAA", 5, temp_c=None),
+            _recent_url("KAAA"): {"features": [_obs("KAAA", 200, temp_c=18.0)]},
+        })
+        self.assertIsNone(res["temp_f"])
+
+    def test_recent_report_lookup_failure_keeps_the_latest(self):
+        res, _ = self._run(POINT_OLD, {
+            _url("KAAA"): _obs("KAAA", 5, temp_c=None),
+            _recent_url("KAAA"): RuntimeError("boom"),
+        })
+        self.assertIsNone(res["temp_f"])
+        self.assertEqual(res["station"], "KAAA")
+
+    def test_point_cache_key_is_versioned(self):
+        seen: list[str] = []
+
+        async def fake_shared(key, **kwargs):
+            seen.append(key)
+            return {}
+
+        async def scenario():
+            with patch.object(wc, "_get_or_refresh_shared", fake_shared):
+                await wc._resolve_point(40.0, -90.0, "test-agent")
+
+        asyncio.run(scenario())
+        self.assertEqual(seen, ["point:v2:40.0,-90.0"])
 
 
 if __name__ == "__main__":
