@@ -1104,20 +1104,6 @@ html.admin-page body.admin-page {
 .legend-swatch.warning-thunderstorm { background: #ffd60a; }
 .legend-swatch.warning-flood { background: #22c55e; }
 .legend-swatch.warning-other { background: #e8590c; }
-
-.leaflet-tooltip.alert-polygon-label {
-    padding: 1px 6px;
-    border: 1px solid #ffffff;
-    border-radius: 3px;
-    background: #c40020;
-    color: #ffffff;
-    font-size: 11px;
-    font-weight: 800;
-    letter-spacing: 0.08em;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
-    pointer-events: none;
-}
-.leaflet-tooltip.alert-polygon-label::before { display: none; }
 .legend-swatch.watch { background: #ff7e47; }
 .legend-swatch.advisory { background: #f5c518; }
 .legend-swatch.statement { background: #5aa7d8; }

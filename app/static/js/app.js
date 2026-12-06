@@ -1414,16 +1414,6 @@ function renderAlertPolygons() {
                     ${synthetic}
                 </div>
             `, { maxHeight: 240, autoPanPadding: [16, 16] });
-            // Colour alone fails for a viewer who cannot tell red from yellow or
-            // green, so the one polygon that matters most also says what it is.
-            if (OkoAlerts.warningHazard(props) === 'tornado') {
-                layer.bindTooltip('TORNADO', {
-                    permanent: true,
-                    direction: 'center',
-                    className: 'alert-polygon-label tornado',
-                    interactive: false,
-                });
-            }
             // Clicking a polygon only opens its popup. It used to zoom the map as
             // well, which threw away the wider view someone watching a storm wants.
             // The alert card in the list still zooms to its polygon.
