@@ -12,8 +12,8 @@ This project is also a personal demonstration of AI-assisted software developmen
 
 ## Features
 
-- **Multi-provider fallback** - NWS -> WeatherAPI -> Tomorrow.io -> Visual Crossing -> Meteomatics; first successful response wins
-- **Keyless providers** - NWS, AviationWeather (METAR), NOAA Tides start without any API key
+- **Multi-provider fallback** - NWS -> WeatherAPI -> Tomorrow.io -> Visual Crossing -> Meteomatics; first successful response wins, with an Open-Meteo model estimate as the last resort
+- **Keyless providers** - NWS, Open-Meteo (backup estimate), AviationWeather (METAR), NOAA Tides start without any API key
 - **Fire Watch** - keyless NIFC wildfire incident feed around monitored locations; sidebar cards and map overlay
 - **First-run blocking overlay** - fresh installs prompt for location and optional API keys before the dashboard loads
 - **Encrypted settings store** - provider keys are stored in a Fernet-encrypted SQLite database, never in plain text on disk
@@ -141,6 +141,7 @@ Copy `.env.example` to `.env` before starting:
 | Provider | Type | Key required | Capabilities |
 |----------|------|-------------|--------------|
 | NWS | keyless | no | current, forecast, hourly, alerts |
+| Open-Meteo | keyless | no | current (model estimate, backup only) |
 | AviationWeather | keyless | no | METAR |
 | NOAA Tides | keyless | no | tide predictions |
 | WeatherAPI | keyed | yes | current, forecast, hourly |
@@ -150,6 +151,8 @@ Copy `.env.example` to `.env` before starting:
 | Meteomatics | keyed | yes (`user:pass`) | current |
 
 Keyless providers are enabled by default. Keyed providers activate automatically when their key is present.
+
+Open-Meteo data is model-based, not observed, so it is labelled as an estimate and used only when there is no usable observed reading. It is licensed [CC BY 4.0](https://open-meteo.com/en/license); see [open-meteo.com](https://open-meteo.com/).
 
 ## Development and Testing
 

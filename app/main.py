@@ -19,6 +19,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -108,6 +109,7 @@ PROVIDER_IDS = [
     "meteomatics",
     "weatherapi",
     "visualcrossing",
+    "openmeteo",
     "aviationweather",
     "noaa_tides",
 ]
@@ -120,6 +122,7 @@ PROVIDER_META: dict[str, dict[str, Any]] = {
     "meteomatics": {"requires_api_key": True, "default_enabled": False},
     "weatherapi": {"requires_api_key": True, "default_enabled": False},
     "visualcrossing": {"requires_api_key": True, "default_enabled": False},
+    "openmeteo": {"requires_api_key": False, "default_enabled": True},
     "aviationweather": {"requires_api_key": False, "default_enabled": True},
     "noaa_tides": {"requires_api_key": False, "default_enabled": True},
 }
@@ -132,6 +135,7 @@ PROVIDER_CAPABILITIES: dict[str, list[str]] = {
     "meteomatics": ["current"],
     "weatherapi": ["current", "forecast", "hourly"],
     "visualcrossing": ["current", "forecast", "hourly"],
+    "openmeteo": ["current"],
     "aviationweather": ["metar"],
     "noaa_tides": ["tides"],
 }
@@ -2460,8 +2464,74 @@ async def _hedged_provider_payload(capability: ProviderCapability, lat: float, l
     raise HTTPException(status_code=502, detail=details)
 
 
+# An observation older than this is not "current" any more.
+OBSERVATION_MAX_AGE_SEC = 2 * 3600
+
+
+def _observation_is_usable(payload: Any, now: float) -> bool:
+    """True when *payload* is a current reading worth showing instead of a backup.
+
+    It needs a numeric temperature. A timestamp, when it carries a timezone, must
+    be at most OBSERVATION_MAX_AGE_SEC old. A missing, unparseable or zone-less
+    timestamp (some keyed providers report local time without an offset, or none)
+    is not held against a reading that has a temperature.
+    """
+    if not isinstance(payload, dict):
+        return False
+    temp = payload.get("temp_f")
+    if isinstance(temp, bool) or not isinstance(temp, (int, float)) or not math.isfinite(temp):
+        return False
+    stamp = payload.get("timestamp")
+    if not isinstance(stamp, str):
+        return True
+    try:
+        parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    if parsed.tzinfo is None:
+        return True
+    return (now - parsed.timestamp()) <= OBSERVATION_MAX_AGE_SEC
+
+
+async def _openmeteo_backup_current(lat: float, lon: float) -> dict[str, Any] | None:
+    """Open-Meteo estimate for a location whose observed reading is unusable, or None."""
+    try:
+        backup = await asyncio.wait_for(wc.get_openmeteo_current(lat, lon), timeout=PROVIDER_DEADLINE_SEC)
+    except Exception as exc:  # includes timeout; the original payload stays the answer
+        _log_event(
+            "provider.attempt",
+            None,
+            level="warning",
+            endpoint="current",
+            provider="openmeteo",
+            success=False,
+            error=redact_text(str(exc) or type(exc).__name__),
+        )
+        return None
+    if not isinstance(backup, dict):
+        return None
+    return cast(dict[str, Any], _annotate_provider_source("current", "openmeteo", backup))
+
+
 async def _current_payload_for_location(lat: float, lon: float) -> dict[str, Any]:
-    payload: dict[str, Any] = await _hedged_provider_payload("current", lat, lon, "current-conditions")
+    # Open-Meteo is a model estimate, so it is deliberately not one of the hedged
+    # candidates: racing it would let an estimate beat a real observation that was
+    # merely slow. It is asked only when the observed providers have nothing usable.
+    backup_enabled = bool(PROVIDERS.get("openmeteo", {}).get("enabled"))
+    try:
+        payload: dict[str, Any] = await _hedged_provider_payload("current", lat, lon, "current-conditions")
+    except HTTPException:
+        # Every observed provider failed, or none is enabled.
+        backup = await _openmeteo_backup_current(lat, lon) if backup_enabled else None
+        if backup is None:
+            raise
+        return backup
+    # A provider can also "succeed" with a partial or very old report (a station in
+    # a storm often sends no temperature).
+    if backup_enabled and not _observation_is_usable(payload, time.time()):
+        backup = await _openmeteo_backup_current(lat, lon)
+        if backup is not None:
+            return backup
     return payload
 
 

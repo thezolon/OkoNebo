@@ -244,6 +244,17 @@
                                 </div>
 
                                 <div style="padding: 12px; background: rgba(255,255,255,0.05); border-radius: 4px;">
+                                    <div style="font-weight: bold; color: #7dd3fc; margin-bottom: 12px;">Open-Meteo</div>
+                                    <div style="display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 12px;">
+                                        <div><label class="ctrl-lbl"><input id="setup-provider-openmeteo-enabled" type="checkbox"> Open-Meteo (backup estimate, no key)</label></div>
+                                        <div style="visibility: hidden;"></div>
+                                        <div style="visibility: hidden;"></div>
+                                        <button id="test-provider-openmeteo" class="map-btn" type="button" style="align-self: flex-end;">Test</button>
+                                    </div>
+                                    <div id="test-result-openmeteo" class="pws-meta" style="margin-top: 8px;"></div>
+                                </div>
+
+                                <div style="padding: 12px; background: rgba(255,255,255,0.05); border-radius: 4px;">
                                     <div style="font-weight: bold; color: #7dd3fc; margin-bottom: 12px;">AviationWeather</div>
                                     <div style="display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 12px;">
                                         <div><label class="ctrl-lbl"><input id="setup-provider-aviationweather-enabled" type="checkbox"> Enable</label></div>
@@ -344,6 +355,6 @@
         </main>
     </div>
 
-    <script src="js/admin.js?v=7"></script>
+    <script src="js/admin.js?v=8"></script>
 </body>
 </html>

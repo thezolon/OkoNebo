@@ -39,8 +39,11 @@ Current surface observations from the nearest NWS automated station, with provid
 | `station` | string | Observation station identifier (the station actually used) |
 | `station_fallback` | boolean | Only present (`true`) when the nearest NWS station's observation was stale (older than 45 minutes, no timestamp, or no temperature) and a neighbouring station was used instead |
 | `nearest_station_id` | string | Only present with `station_fallback`: the nearest station that was skipped |
+| `estimated` | boolean | Only present (`true`) when the values are a model estimate from Open-Meteo rather than an observation; `source` is then `openmeteo` and `station` is `null` |
 
 When no station has a fresh, complete report, the newest reading with a temperature from the last two hours is returned instead (the nearest station's own earlier report, or a neighbour's). `timestamp` always gives the real time of the reading.
+
+Open-Meteo is a keyless backup, consulted only when every observed provider fails, or when the chosen provider's reading has no temperature or is more than two hours old (and when it is enabled). Otherwise its model estimate is never requested. The same rule applies to `GET /api/current/multi` and the storm index.
 
 Returns `502` with `attempted`/`errors` detail if all providers fail.
 
