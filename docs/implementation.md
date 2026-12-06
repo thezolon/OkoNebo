@@ -23,9 +23,9 @@ Version: 1.3.0 (April 2026)
 
 ### Current Conditions Fallback
 
-`nws -> weatherapi -> tomorrow -> visualcrossing -> meteomatics -> openmeteo`
+`nws -> weatherapi -> tomorrow -> visualcrossing -> meteomatics`, then `openmeteo` as a last resort
 
-Open-Meteo is a model estimate. If the chosen provider answers without a temperature or with a reading over two hours old, Open-Meteo is asked as well and replaces it when it succeeds.
+Open-Meteo is a model estimate, so it never races the observed providers. It is asked only when all of them fail, or when the chosen one answers without a temperature or with a reading over two hours old.
 
 ### Forecast/Hourly Fallback
 

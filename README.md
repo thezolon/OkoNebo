@@ -12,7 +12,7 @@ This project is also a personal demonstration of AI-assisted software developmen
 
 ## Features
 
-- **Multi-provider fallback** - NWS -> WeatherAPI -> Tomorrow.io -> Visual Crossing -> Meteomatics -> Open-Meteo; first successful response wins
+- **Multi-provider fallback** - NWS -> WeatherAPI -> Tomorrow.io -> Visual Crossing -> Meteomatics; first successful response wins, with an Open-Meteo model estimate as the last resort
 - **Keyless providers** - NWS, Open-Meteo (backup estimate), AviationWeather (METAR), NOAA Tides start without any API key
 - **Fire Watch** - keyless NIFC wildfire incident feed around monitored locations; sidebar cards and map overlay
 - **First-run blocking overlay** - fresh installs prompt for location and optional API keys before the dashboard loads

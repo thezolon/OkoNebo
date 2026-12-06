@@ -2405,7 +2405,7 @@ ProviderCapability = Literal["current", "forecast", "hourly"]
 
 # Provider preference order per capability. Meteomatics only serves current conditions.
 _CAPABILITY_PROVIDER_ORDER: dict[str, tuple[str, ...]] = {
-    "current": ("nws", "weatherapi", "tomorrow", "visualcrossing", "meteomatics", "openmeteo"),
+    "current": ("nws", "weatherapi", "tomorrow", "visualcrossing", "meteomatics"),
     "forecast": ("nws", "weatherapi", "tomorrow", "visualcrossing"),
     "hourly": ("nws", "weatherapi", "tomorrow", "visualcrossing"),
 }
@@ -2427,10 +2427,6 @@ def _provider_candidates(
         if pid == "nws":
             nws_fetch: Callable[[float, float, str], Awaitable[Any]] = {"current": wc.get_current, "forecast": wc.get_forecast, "hourly": wc.get_hourly}[capability]
             candidates.append((pid, partial(nws_fetch, lat, lon, USER_AGENT)))
-            continue
-        if pid == "openmeteo":
-            # Keyless model estimate; only ever a backup (last in the current order).
-            candidates.append((pid, partial(wc.get_openmeteo_current, lat, lon)))
             continue
         key = _provider_api_key(pid)
         if not key:
@@ -2518,14 +2514,21 @@ async def _openmeteo_backup_current(lat: float, lon: float) -> dict[str, Any] | 
 
 
 async def _current_payload_for_location(lat: float, lon: float) -> dict[str, Any]:
-    payload: dict[str, Any] = await _hedged_provider_payload("current", lat, lon, "current-conditions")
-    # A provider can "succeed" with a partial or very old report (a station in a storm
-    # often sends no temperature), which would hide the backup. Only then ask Open-Meteo.
-    if (
-        payload.get("source") != "openmeteo"
-        and PROVIDERS.get("openmeteo", {}).get("enabled")
-        and not _observation_is_usable(payload, time.time())
-    ):
+    # Open-Meteo is a model estimate, so it is deliberately not one of the hedged
+    # candidates: racing it would let an estimate beat a real observation that was
+    # merely slow. It is asked only when the observed providers have nothing usable.
+    backup_enabled = bool(PROVIDERS.get("openmeteo", {}).get("enabled"))
+    try:
+        payload: dict[str, Any] = await _hedged_provider_payload("current", lat, lon, "current-conditions")
+    except HTTPException:
+        # Every observed provider failed, or none is enabled.
+        backup = await _openmeteo_backup_current(lat, lon) if backup_enabled else None
+        if backup is None:
+            raise
+        return backup
+    # A provider can also "succeed" with a partial or very old report (a station in
+    # a storm often sends no temperature).
+    if backup_enabled and not _observation_is_usable(payload, time.time()):
         backup = await _openmeteo_backup_current(lat, lon)
         if backup is not None:
             return backup

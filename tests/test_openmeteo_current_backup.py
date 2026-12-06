@@ -228,37 +228,46 @@ class BackupSelectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fetch.await_count, 0)
         self.assertIs(result, nws)
 
-    async def test_not_asked_again_when_openmeteo_already_won(self):
-        won = {"source": "openmeteo", "temp_f": None, "estimated": True}
-        hedged, fetch = self._run(won)
-        result = await self._call(hedged, fetch)
-        self.assertEqual(fetch.await_count, 0)
-        self.assertIs(result, won)
+    async def test_estimate_answers_when_every_observed_provider_fails(self):
+        from fastapi import HTTPException
 
-    async def test_all_providers_failing_still_raises(self):
+        hedged = AsyncMock(side_effect=HTTPException(status_code=502, detail="none"))
+        fetch = AsyncMock(return_value=dict(self.estimate))
+        result = await self._call(hedged, fetch)
+        self.assertEqual(fetch.await_count, 1)
+        self.assertTrue(result["estimated"])
+
+    async def test_everything_failing_still_raises(self):
+        from fastapi import HTTPException
+
+        hedged = AsyncMock(side_effect=HTTPException(status_code=502, detail="none"))
+        fetch = AsyncMock(side_effect=RuntimeError("upstream down"))
+        with self.assertRaises(HTTPException):
+            await self._call(hedged, fetch)
+
+    async def test_disabled_backup_leaves_the_failure_alone(self):
         from fastapi import HTTPException
 
         hedged = AsyncMock(side_effect=HTTPException(status_code=502, detail="none"))
         fetch = AsyncMock()
-        with self.assertRaises(HTTPException):
-            await self._call(hedged, fetch)
+        with patch.dict(main.PROVIDERS, {"openmeteo": {"enabled": False}}):
+            with self.assertRaises(HTTPException):
+                await self._call(hedged, fetch)
         self.assertEqual(fetch.await_count, 0)
 
 
 class OpenMeteoRegistrationTests(unittest.TestCase):
-    def test_registered_keyless_current_backup_in_last_place(self):
+    def test_registered_keyless_current_backup(self):
         self.assertIn("openmeteo", main.PROVIDER_IDS)
         self.assertEqual(main.PROVIDER_META["openmeteo"], {"requires_api_key": False, "default_enabled": True})
         self.assertEqual(main.PROVIDER_CAPABILITIES["openmeteo"], ["current"])
-        self.assertEqual(main._CAPABILITY_PROVIDER_ORDER["current"][-1], "openmeteo")
+        # An estimate must never race a real observation, so it is not a hedged candidate.
+        self.assertNotIn("openmeteo", main._CAPABILITY_PROVIDER_ORDER["current"])
         self.assertNotIn("openmeteo", main._CAPABILITY_PROVIDER_ORDER["forecast"])
         self.assertNotIn("openmeteo", main._CAPABILITY_PROVIDER_ORDER["hourly"])
 
-    def test_candidate_needs_no_key_and_respects_enable_flag(self):
-        with patch.dict(main.PROVIDERS, {"nws": {"enabled": False}, "openmeteo": {"enabled": True}}):
-            ids = [pid for pid, _ in main._provider_candidates("current", LAT, LON)]
-        self.assertEqual(ids, ["openmeteo"])
-        with patch.dict(main.PROVIDERS, {"openmeteo": {"enabled": False}}):
+    def test_never_a_hedged_candidate(self):
+        with patch.dict(main.PROVIDERS, {"nws": {"enabled": True}, "openmeteo": {"enabled": True}}):
             ids = [pid for pid, _ in main._provider_candidates("current", LAT, LON)]
         self.assertNotIn("openmeteo", ids)
 
