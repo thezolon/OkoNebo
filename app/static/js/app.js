@@ -41,6 +41,7 @@ const PROVIDER_IDS = [
     'meteomatics',
     'weatherapi',
     'visualcrossing',
+    'openmeteo',
     'aviationweather',
     'noaa_tides',
 ];
@@ -1508,6 +1509,9 @@ function buildCurrentSources() {
     const primaryPws = pwsStations[0] || null;
     const owmCurrent = cache.owm && cache.owm.available !== false ? cache.owm.current : null;
     const sources = [];
+    // A model estimate (Open-Meteo) stands in when no station reading is usable.
+    const estimated = d.estimated === true;
+    const ESTIMATE_STATION = 'Model estimate (Open-Meteo)';
 
     const nwsHasData = [
         d.temp_f,
@@ -1522,7 +1526,8 @@ function buildCurrentSources() {
     if (nwsHasData) {
         sources.push({
             key: 'nws',
-            label: 'NWS',
+            label: estimated ? 'Open-Meteo' : 'NWS',
+            estimated,
             tempF: d.temp_f,
             feelsF: d.feels_like_f,
             humidity: d.humidity,
@@ -1534,7 +1539,7 @@ function buildCurrentSources() {
             dewpoint: d.dewpoint_f,
             description: d.description || '--',
             icon: d.icon || '',
-            station: d.station ? `${d.station} (NWS)` : 'NWS',
+            station: estimated ? ESTIMATE_STATION : (d.station ? `${d.station} (NWS)` : 'NWS'),
             timestamp: d.timestamp,
             uv: null,
             sunrise: null,
@@ -1628,9 +1633,10 @@ function buildCurrentSources() {
         icon: preferPwsInAuto
             ? (primaryPws?.icon || d.icon || '')
             : (d.icon || primaryPws?.icon || ''),
+        estimated: estimated && !preferPwsInAuto,
         station: preferPwsInAuto
             ? `${pwsDisplayName(primaryPws)} (PWS)`
-            : (d.station ? `${d.station} (NWS)` : (primaryPws ? `${pwsDisplayName(primaryPws)} (PWS)` : '--')),
+            : (estimated ? ESTIMATE_STATION : (d.station ? `${d.station} (NWS)` : (primaryPws ? `${pwsDisplayName(primaryPws)} (PWS)` : '--'))),
         timestamp: preferPwsInAuto
             ? firstDefined(primaryPws?.obs_time_utc, d.timestamp)
             : firstDefined(d.timestamp, primaryPws?.obs_time_utc),
@@ -4021,7 +4027,7 @@ function showFirstRunOverlay() {
         _set('fr-work-lon', work.lon);
         _set('fr-map-provider', settings?.map?.provider);
         const providers = settings?.providers || {};
-        const providerFields = ['nws','weatherapi','tomorrow','visualcrossing','openweather','aviationweather','noaa_tides','meteomatics'];
+        const providerFields = ['nws','weatherapi','tomorrow','visualcrossing','openmeteo','openweather','aviationweather','noaa_tides','meteomatics'];
         for (const pid of providerFields) {
             const el = document.getElementById(`fr-${pid}-enabled`);
             if (el && providers[pid]) el.checked = !!providers[pid].enabled;
@@ -4065,7 +4071,7 @@ async function saveFirstRunSettings() {
 
     const buildProviders = () => {
         const result = {};
-        const providerFields = ['nws','weatherapi','tomorrow','visualcrossing','openweather','pws','aviationweather','noaa_tides','meteomatics'];
+        const providerFields = ['nws','weatherapi','tomorrow','visualcrossing','openmeteo','openweather','pws','aviationweather','noaa_tides','meteomatics'];
         for (const pid of providerFields) {
             const enabled = document.getElementById(`fr-${pid}-enabled`)?.checked ?? false;
             const keyEl = document.getElementById(`fr-${pid}-key`);
@@ -4658,7 +4664,9 @@ async function loadAll(forceFetch = false) {
 
     if (blockingFailures.length === 0) {
         clearError();
-        if (activeHealth.level === 'stale') {
+        if (activeSource?.estimated === true) {
+            setStatus('Estimate (Open-Meteo)', 'loading');
+        } else if (activeHealth.level === 'stale') {
             const age = Math.round(activeHealth.ageMin || 0);
             setStatus(`Live (${activeHealth.label} stale ${age}m)`, 'warn');
         } else if (activeHealth.level === 'questionable') {

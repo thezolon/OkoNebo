@@ -59,3 +59,9 @@ _Avoid_: "forecast track", "predicted path".
 The point on a storm track nearest a monitored location, given as a distance and a time. It inherits the storm track's limits: it is a straight-line estimate, and beyond about an hour it is rough.
 
 _Avoid_: "arrival time", "impact time", "ETA" in anything a viewer reads.
+
+## Estimated conditions
+
+Current conditions that come from a weather model instead of a measuring station. They are shown only when no station reading is usable, and are labelled as an estimate.
+
+_Avoid_: "observation" or "live reading" for these values.

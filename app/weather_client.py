@@ -28,6 +28,7 @@ _UPSTREAM_CALL_STATS: dict[str, int] = {
     "nws": 0,
     "owm": 0,
     "openmeteo_aqi": 0,
+    "openmeteo_current": 0,
     "weatherapi": 0,
     "tomorrow": 0,
     "visualcrossing": 0,
@@ -1129,6 +1130,7 @@ async def get_alerts_multi(locations: list[dict], user_agent: str, *, fresh: boo
 OWM_BASE = "https://api.openweathermap.org/data/3.0"
 OWM_AQI_BASE = "https://api.openweathermap.org/data/2.5"
 OPENMETEO_AQI_BASE = "https://air-quality-api.open-meteo.com/v1/air-quality"
+OPENMETEO_FORECAST_BASE = "https://api.open-meteo.com/v1/forecast"
 NIFC_INCIDENTS_URL = (
     "https://services3.arcgis.com/T4QMspbfLg3qTGWY/ArcGIS/rest/services/"
     "WFIGS_Incident_Locations_Current/FeatureServer/0/query"
@@ -2569,6 +2571,117 @@ async def get_openmeteo_aqi(lat: float, lon: float) -> dict:
     return await _get_or_refresh_shared(key, cache_type="aqi_openmeteo", ttl=1800, producer=_producer)
 
 
+# WMO weather interpretation codes as returned by Open-Meteo's `weather_code`.
+_WMO_DESCRIPTIONS: dict[int, str] = {
+    0: "Clear",
+    1: "Mainly Clear",
+    2: "Partly Cloudy",
+    3: "Overcast",
+    45: "Fog",
+    48: "Fog",
+    51: "Drizzle",
+    53: "Drizzle",
+    55: "Drizzle",
+    56: "Drizzle",
+    57: "Drizzle",
+    61: "Rain",
+    63: "Rain",
+    65: "Rain",
+    66: "Rain",
+    67: "Rain",
+    71: "Snow",
+    73: "Snow",
+    75: "Snow",
+    77: "Snow",
+    80: "Rain Showers",
+    81: "Rain Showers",
+    82: "Rain Showers",
+    85: "Snow Showers",
+    86: "Snow Showers",
+    95: "Thunderstorm",
+    96: "Thunderstorm With Hail",
+    99: "Thunderstorm With Hail",
+}
+
+
+def _om_number(value: Any) -> float | None:
+    """A finite JSON number, else None. Booleans and strings are rejected: upstream is untrusted."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _om_scaled(value: Any, factor: float, digits: int) -> float | None:
+    number = _om_number(value)
+    return None if number is None else round(number * factor, digits)
+
+
+def _om_timestamp(value: Any) -> str | None:
+    """Open-Meteo's `time` is a naive ISO string in the requested timezone (UTC)."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.isoformat()
+
+
+async def get_openmeteo_current(lat: float, lon: float) -> dict[str, Any]:
+    """
+    Open-Meteo model-based current conditions, keyless. A backup for NWS: the values
+    are a gridded model estimate, not an observation, so the payload says so
+    (`estimated: True`). Same keys as get_current. Cached 10 minutes.
+    """
+    key = f"openmeteo-current:{lat},{lon}"
+
+    async def _producer() -> dict[str, Any]:
+        data = await _json_get_with_retry(
+            OPENMETEO_FORECAST_BASE,
+            {
+                "latitude": lat,
+                "longitude": lon,
+                "current": (
+                    "temperature_2m,relative_humidity_2m,apparent_temperature,dew_point_2m,"
+                    "weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,"
+                    "pressure_msl,visibility,cloud_cover,is_day"
+                ),
+                "temperature_unit": "fahrenheit",
+                "wind_speed_unit": "mph",
+                "timezone": "UTC",
+            },
+            upstream_name="openmeteo_current",
+        )
+        current = data.get("current") if isinstance(data, dict) else None
+        if not isinstance(current, dict):
+            raise RuntimeError("Open-Meteo current conditions missing")
+        temp_f = _om_number(current.get("temperature_2m"))
+        if temp_f is None:
+            raise RuntimeError("Open-Meteo current conditions have no temperature")
+        code = _om_number(current.get("weather_code"))
+        return {
+            "station": None,
+            "timestamp": _om_timestamp(current.get("time")),
+            "description": _WMO_DESCRIPTIONS.get(int(code), "") if code is not None else "",
+            "icon": None,
+            "temp_f": temp_f,
+            "feels_like_f": _om_number(current.get("apparent_temperature")),
+            "dewpoint_f": _om_number(current.get("dew_point_2m")),
+            "humidity": _om_number(current.get("relative_humidity_2m")),
+            "wind_speed_mph": _om_number(current.get("wind_speed_10m")),
+            "wind_direction": _om_number(current.get("wind_direction_10m")),
+            "wind_gust_mph": _om_number(current.get("wind_gusts_10m")),
+            "pressure_inhg": _om_scaled(current.get("pressure_msl"), 0.02953, 2),
+            "visibility_miles": _om_scaled(current.get("visibility"), 0.000621371, 1),
+            "cloud_layers": [],
+            "estimated": True,
+        }
+
+    return await _get_or_refresh_shared(key, cache_type="current_openmeteo", ttl=600, producer=_producer)
+
+
 # ---------------------------------------------------------------------------
 # Personal Weather Station (Weather.com / WUnderground style)
 # ---------------------------------------------------------------------------
@@ -2824,6 +2937,19 @@ async def test_provider(
                     "temp": result.get("temp_f"),
                     "condition": result.get("condition"),
                     "timestamp": result.get("obs_time"),
+                },
+            }
+
+        elif provider_id == "openmeteo":
+            result = await get_openmeteo_current(lat, lon)
+            return {
+                "ok": True,
+                "provider": "openmeteo",
+                "message": "Open-Meteo API responding",
+                "data": {
+                    "temp": result.get("temp_f"),
+                    "condition": result.get("description"),
+                    "timestamp": result.get("timestamp"),
                 },
             }
 

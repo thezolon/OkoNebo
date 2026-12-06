@@ -6,6 +6,7 @@ const PROVIDER_IDS = [
     'meteomatics',
     'weatherapi',
     'visualcrossing',
+    'openmeteo',
     'aviationweather',
     'noaa_tides',
 ];
