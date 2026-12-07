@@ -8,6 +8,12 @@ updates:
       time: "06:00"
       timezone: "UTC"
     open-pull-requests-limit: 10
+    # One pull request a week for routine updates instead of one per package.
+    # Security updates are not grouped and still arrive on their own.
+    groups:
+      python-dependencies:
+        patterns:
+          - "*"
     labels:
       - "dependencies"
       - "security"
@@ -20,6 +26,10 @@ updates:
       time: "06:15"
       timezone: "UTC"
     open-pull-requests-limit: 10
+    groups:
+      github-actions:
+        patterns:
+          - "*"
     labels:
       - "dependencies"
       - "security"
