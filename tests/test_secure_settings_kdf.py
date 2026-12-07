@@ -20,6 +20,7 @@ from pathlib import Path
 from cryptography.fernet import Fernet
 
 from app.secure_settings import SecureSettingsStore
+from cryptography.fernet import InvalidToken
 
 
 class SecureSettingsKdfTests(unittest.TestCase):
@@ -66,7 +67,13 @@ class SecureSettingsKdfTests(unittest.TestCase):
         other_path = Path(self._tmp.name) / "other.db"
         a = SecureSettingsStore(self.db_path, key_seed="same")
         b = SecureSettingsStore(other_path, key_seed="same")
-        self.assertNotEqual(a._fernet._signing_key, b._fernet._signing_key)
+        # Checked through behaviour, not Fernet's private fields, which change
+        # between cryptography releases: a token from one store must not open
+        # in the other.
+        token = a._fernet.encrypt(b"probe")
+        self.assertEqual(a._fernet.decrypt(token), b"probe")
+        with self.assertRaises(InvalidToken):
+            b._fernet.decrypt(token)
 
     def test_wrong_seed_cannot_read(self):
         SecureSettingsStore(self.db_path, key_seed="right").set_json("k", {"v": "secret"})
