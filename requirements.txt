@@ -1,9 +1,9 @@
-fastapi==0.162.0
+fastapi==0.165.1
 starlette>=1.10.0  # CVE-2026-48710 (BadHost) — do not downgrade below 1.0.1
-uvicorn[standard]==0.54.0
-httpx==0.28.1
-pyyaml==6.0.3
-cachetools==7.2.7
+uvicorn[standard]==0.55.0
+httpx==0.29.0
+pyyaml==6.0.4
+cachetools==8.0.5
 python-dotenv==1.2.4
-cryptography==50.0.2
+cryptography==51.0.1
 pywebpush==2.5.0
